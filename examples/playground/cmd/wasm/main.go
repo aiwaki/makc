@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"syscall/js"
 
@@ -19,6 +20,7 @@ type request struct {
 type response struct {
 	Inspection *engine.Inspection `json:"inspection,omitempty"`
 	Trace      *engine.Trace      `json:"trace,omitempty"`
+	Document   *engine.Document   `json:"document,omitempty"`
 	Problem    *engine.Problem    `json:"problem,omitempty"`
 }
 
@@ -44,6 +46,16 @@ func main() {
 	var mu sync.Mutex
 	var active context.CancelFunc
 
+	decodeDocument := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		id := args[0].Int()
+		document, err := engine.ReadDocument(strings.NewReader(args[1].String()))
+		if err != nil {
+			publish(id, response{Problem: engine.DescribeError(err)})
+		} else {
+			publish(id, response{Document: &document})
+		}
+		return nil
+	})
 	plan := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		id, req, ok := decode(args)
 		if !ok {
@@ -93,7 +105,7 @@ func main() {
 		}
 		return nil
 	})
-	js.Global().Set("makcPlayground", map[string]any{"plan": plan, "run": run, "stop": stop})
+	js.Global().Set("makcPlayground", map[string]any{"import": decodeDocument, "plan": plan, "run": run, "stop": stop})
 	js.Global().Call("postMessage", map[string]any{"type": "ready"})
 	select {}
 }

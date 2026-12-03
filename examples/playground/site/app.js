@@ -26,6 +26,7 @@ const labels = {
   "scan-codes": "Scan codes", "unicode-text": "Unicode text",
 };
 const maxSteps = 64;
+const maxScenarioBytes = 64 * 1024;
 let steps = example.map((step) => ({ ...step }));
 let fault = { mode: "partial", step: 3, accepted: 1 };
 let engine = "loading";
@@ -38,6 +39,7 @@ let activeRun = 0;
 let stopping = false;
 let serial = 0;
 let planID = 0;
+let importID = 0;
 let timer;
 
 const worker = new Worker("./worker.js");
@@ -58,6 +60,15 @@ worker.addEventListener("message", ({ data }) => {
       trace = result.trace ?? null;
       renderInspector();
       setControls();
+    } else if (data.id === importID) {
+      importID = 0;
+      try {
+        if (!result.document) throw new Error(result.problem?.message ?? "Could not read the scenario.");
+        applyImport(result.document);
+      } catch (error) {
+        $("#file-status").textContent = `Import failed: ${error.message}`;
+        setControls();
+      }
     } else if (data.id === planID) {
       pending = false;
       inspection = result.inspection ?? null;
@@ -79,6 +90,7 @@ function engineFailed(message) {
   setEngine("error", "Engine unavailable");
   problem = { step: -1, message };
   activeRun = 0;
+  importID = 0;
   pending = false;
   inspection = null;
   renderInspector();
@@ -87,6 +99,7 @@ function engineFailed(message) {
 
 function schedulePlan(delay = 65) {
   clearTimeout(timer);
+  importID = 0;
   const id = planID = ++serial;
   pending = true;
   trace = null;
@@ -155,7 +168,7 @@ function renderSteps() {
 function setControls() {
   const busy = activeRun !== 0;
   const run = $("#run-button");
-  run.disabled = busy ? stopping : engine !== "ready" || pending || !inspection || steps.length === 0;
+  run.disabled = busy ? stopping : engine !== "ready" || pending || importID !== 0 || !inspection || steps.length === 0;
   const runLabel = busy ? (stopping ? "Stopping…" : "Stop simulation") : "Run simulation";
   if (run.dataset.label !== runLabel) {
     run.innerHTML = `${icon(busy ? "square" : "play")}<span>${runLabel}</span>`;
@@ -165,7 +178,8 @@ function setControls() {
   for (const control of document.querySelectorAll("#steps input, #steps select, #steps button, #fault-modes button")) {
     control.disabled = busy || control.dataset.limit === "true";
   }
-  for (const id of ["#import-button", "#reset-button"]) $(id).disabled = busy;
+  $("#import-button").disabled = busy || engine !== "ready" || importID !== 0;
+  $("#reset-button").disabled = busy;
   $("#add-step").disabled = busy || steps.length >= maxSteps;
   const batch = selectedBatch();
   const noFault = fault.mode === "none" || !batch;
@@ -430,7 +444,7 @@ $("#run-button").addEventListener("click", () => {
     worker.postMessage({ type: "stop" });
     return;
   }
-  if (!inspection || !steps.length || pending || problem || engine !== "ready") return;
+  if (!inspection || !steps.length || pending || importID || problem || engine !== "ready") return;
   activeRun = ++serial;
   trace = null;
   setTab("trace");
@@ -448,39 +462,53 @@ function importStep(raw, index) {
     const value = raw[key];
     if (typeof fallback === "number") step[key] = Number.isSafeInteger(value) ? value : null;
     else if (typeof fallback === "boolean") step[key] = value === true;
-    else step[key] = typeof value === "string" ? value.slice(0, 256) : "";
+    else step[key] = typeof value === "string" ? value : "";
   }
   return step;
+}
+
+function applyImport(document) {
+  const imported = document.steps.map(importStep);
+  const savedFault = document.fault;
+  steps = imported;
+  fault = {
+    mode: ["none", "partial", "cancel"].includes(savedFault?.mode) ? savedFault.mode : "none",
+    step: Number.isSafeInteger(savedFault?.step) ? savedFault.step : -1,
+    accepted: Number.isSafeInteger(savedFault?.accepted) ? savedFault.accepted : 0,
+  };
+  $("#file-status").textContent = "Scenario imported";
+  renderSteps();
+  schedulePlan(0);
 }
 
 $("#import-button").addEventListener("click", () => $("#scenario-file").click());
 $("#scenario-file").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   event.target.value = "";
-  if (!file || activeRun) return;
+  if (!file || activeRun || engine !== "ready") return;
+  const id = importID = ++serial;
+  setControls();
   try {
-    if (file.size > 65536) throw new Error("Scenario files must be 64 KB or smaller.");
-    const data = JSON.parse(await file.text());
-    if (!data || data.version !== 1 || !Array.isArray(data.steps) || data.steps.length > maxSteps) {
-      throw new Error(`Expected a version 1 scenario with up to ${maxSteps} steps.`);
-    }
-    const imported = data.steps.map(importStep);
-    if (activeRun) return;
-    steps = imported;
-    fault = {
-      mode: ["none", "partial", "cancel"].includes(data.fault?.mode) ? data.fault.mode : "none",
-      step: Number.isSafeInteger(data.fault?.step) ? data.fault.step : -1,
-      accepted: Number.isSafeInteger(data.fault?.accepted) ? data.fault.accepted : 0,
-    };
-    $("#file-status").textContent = "Scenario imported";
-    renderSteps();
-    schedulePlan(0);
+    if (file.size > maxScenarioBytes) throw new Error("Scenario file exceeds 64 KiB.");
+    const payload = await file.text();
+    if (id !== importID) return;
+    worker.postMessage({ type: "import", id, payload });
   } catch (error) {
+    if (id !== importID) return;
+    importID = 0;
     $("#file-status").textContent = `Import failed: ${error.message}`;
+    setControls();
   }
 });
 $("#export-button").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify({ version: 1, steps, fault }, null, 2) + "\n"], { type: "application/json" });
+  const scenario = { version: 1, steps, fault };
+  const makeBlob = (space) => new Blob([JSON.stringify(scenario, null, space) + "\n"], { type: "application/json" });
+  let blob = makeBlob(2);
+  if (blob.size > maxScenarioBytes) blob = makeBlob(0);
+  if (blob.size > maxScenarioBytes) {
+    $("#file-status").textContent = "Export failed: scenario file exceeds 64 KiB.";
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

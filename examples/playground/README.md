@@ -8,6 +8,25 @@ system input backend, requests permissions, or sends real input.
 See the [release notes](RELEASE_NOTES.md) for what was verified and where
 recognition can still miss.
 
+The browser workbench and the headless `inspect` command are the stable
+surface. Native replay and gesture recognition remain separate, optional
+tools.
+
+## Run from the ZIP
+
+Download `makc-playground.zip` and `makc-playground.zip.sha256` from the
+[Playground release](https://github.com/aiwaki/makc/releases/tag/playground-v1.0.0).
+In the download directory:
+
+```sh
+shasum -a 256 -c makc-playground.zip.sha256
+unzip makc-playground.zip -d playground
+python3 -m http.server 4173 --bind 127.0.0.1 --directory playground
+```
+
+Open [makc Playground](http://127.0.0.1:4173/). You do not need Go to run
+the ZIP.
+
 ## Run locally
 
 From the repository root, with a full Go installation (including
@@ -36,6 +55,11 @@ Use `-` instead of a filename to read from stdin. The command independently
 validates the file and prints the dry-run plan, backend requirements, and
 warnings with one-based step numbers. It does not print typed text, honor
 simulation fault settings, wait for pauses, or open a system input backend.
+
+Browser import uses the same version 1 decoder. Both tools reject malformed
+JSON, unsupported versions, or unknown fields. The browser keeps the
+optional `fault` settings so that re-importing an export can reproduce the
+same simulation.
 
 ## Replay in a native test window
 
@@ -336,6 +360,22 @@ results are from complete strokes, not an unsegmented cursor stream.
 go test -race ./examples/playground/...
 ```
 
+To package and test the release artifact locally, install Node.js 20 or
+newer, Python 3, `zip`, and `unzip`, then run:
+
+```sh
+npm --prefix examples/playground/e2e ci
+npm exec --prefix examples/playground/e2e -- playwright install chromium webkit
+bash examples/playground/package.sh
+bash examples/playground/verify-browser.sh dist/makc-playground.zip
+```
+
+The browser suite serves only the extracted ZIP over loopback. It checks
+the dry run, recovery releases, cancellation, and scenario export/import
+against the native `inspect` command. The GitHub workflow publishes a
+`playground-vX.Y.Z` release only after those checks pass on the tagged
+source. It uploads the tested ZIP without rebuilding it.
+
 There is an opt-in Windows VM test for replay with and without a separate
 observer. Build the runner's tests with `go test -c -o replay.test.exe
 ./examples/playground/cmd/makc-run`. Set `MAKC_LIVE_REPLAY_FIXTURE` to an
@@ -360,8 +400,8 @@ release. Fault step numbers in the interface are one-based; Go indices are
 zero-based. Simulations honor programmed pauses and can be stopped.
 
 Scenario export is explicit and includes the scenario text in the local
-JSON file. The page doesn't send scenarios to a server. The demo lives on a
-separate branch and is not a requirement for publishing makc v0.4.0.
+JSON file. The page doesn't send scenarios to a server. Playground releases
+are published separately from the makc Go module.
 
 Icons are from [Lucide](https://lucide.dev/) 0.468.0; see
 [`site/icons/LICENSE`](site/icons/LICENSE).

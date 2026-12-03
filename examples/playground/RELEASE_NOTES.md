@@ -1,5 +1,44 @@
 # makc Playground release notes
 
+## v1.0.0: Stable WebAssembly workbench
+
+The browser workbench and the headless `inspect` command are the stable
+Playground surface. The browser does not open a desktop input backend or need
+permission to move the system cursor. Native replay and gesture recognition
+are separate tools, not part of this stability promise.
+
+### Run the ZIP without Go
+
+Download `makc-playground.zip` and `makc-playground.zip.sha256` into the
+same directory. Check the archive and serve the extracted files:
+
+```sh
+shasum -a 256 -c makc-playground.zip.sha256
+unzip makc-playground.zip -d playground
+python3 -m http.server 4173 --bind 127.0.0.1 --directory playground
+```
+
+Open [makc Playground](http://127.0.0.1:4173/). No Go installation is needed
+for the ZIP. To inspect an exported file in a terminal, use the matching
+`playground-v1.0.0` source tag and run:
+
+```sh
+go run ./examples/playground/cmd/inspect /path/to/makc-scenario.json
+```
+
+### What's checked before publishing
+
+The browser and `inspect` share the version 1 document decoder. A malformed
+file, an unknown version, or an unknown field is reported instead of
+silently converting the file to a different scenario. The simulation fault
+settings round-trip in the browser and do not affect the native dry run.
+
+The release workflow builds the ZIP from the Playground tag and tests the
+extracted archive in Chromium and WebKit. It checks dry-run output, recovery
+after a partial send, cancellation, and a JSON download/import round trip
+using the same file with `inspect`. The checked ZIP and its checksum are
+published together. The Go library release is unchanged.
+
 ## v0.1.1: Tune fixed route assertions
 
 `makc-play -observe -expect route` now accepts `-route-radius`,
