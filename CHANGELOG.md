@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
-## [0.3.1] - Unreleased
+## [0.3.1] - 2026-12-03
 
 - Cancel a stalled D-Bus authentication or Hello exchange during portal startup
   without tying a successfully connected portal session to the startup context.
@@ -15,6 +15,10 @@ for tagged releases.
 - Cancel pending cursor position and screen size queries on client shutdown.
 - Read the cursor position for profiled moves and drags inside the same input
   operation so queued gestures cannot use a position from an earlier operation.
+
+**Wayland verification:** Automated tests covered cancellation during D-Bus
+authentication and release after a canceled portal call. This release has
+not been tested in a live Wayland desktop session.
 
 ## [0.3.0] - 2026-12-03
 
