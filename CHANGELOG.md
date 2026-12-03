@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.4.0] - Unreleased
+
+- Added offline `InputSequence.Validate()` and `DryRun()` with step counts,
+  programmed pauses, backend requirements, and warnings about unpaired input.
+- `Run` checks every step before sending any input. Validation errors include
+  zero-based step and event locations.
+- Added `-dry-run` to the sequence example. It does not open a backend or report
+  the contents of text events.
+
 ## [0.3.1] - 2026-12-03
 
 - Cancel a stalled D-Bus authentication or Hello exchange during portal startup

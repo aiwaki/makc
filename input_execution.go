@@ -75,8 +75,10 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 	}
 	start := 0
 	for i, event := range events {
-		if err := validate(event); err != nil {
-			return err
+		if validate != nil {
+			if err := validate(event); err != nil {
+				return err
+			}
 		}
 		if duration, ok := pause(event); ok {
 			if err := send(events[start:i]); err != nil {

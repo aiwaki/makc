@@ -223,6 +223,18 @@ seq := makc.NewInputSequence(
 client.Run(ctx, seq)
 ```
 
+Call `seq.Validate()` to check every step before opening a client, or
+`seq.DryRun()` for the per-step event counts, programmed pauses, required
+backend operations, and warnings about unmatched presses or releases. Both
+work offline: they do not open a backend, request permissions, or send input.
+The plan describes what a sequence needs, not what the current desktop
+supports. `SequenceValidationError` gives the zero-based step and event
+indices. `Run` also validates the full sequence before sending any events.
+
+```sh
+go run ./examples/sequence -dry-run -click -text "hello"
+```
+
 On cancellation or an error, `Run` and paired helpers such as `TapWithHold`
 and `DragFrom` attempt to release keys and buttons whose matching releases
 did not complete. On Wayland this includes a press that may have reached
@@ -250,6 +262,7 @@ Common entry points:
 - `Client.Keyboard.{Tap, TapWithHold, Combo, TypeText, ScanTap, State, Inject}`
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`
 - `Client.Run(ctx, sequence)` / `Client.RunSteps(ctx, steps...)`
+- `InputSequence.Validate()` / `InputSequence.DryRun()` for offline checks
 - `Client.Capabilities(ctx)` / `Client.RuntimeInfo(ctx)` for diagnostics
 
 Movement / timing primitives:

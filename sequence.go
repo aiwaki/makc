@@ -15,6 +15,21 @@ const (
 	InputStepPause
 )
 
+func (k InputStepKind) String() string {
+	switch k {
+	case InputStepNone:
+		return "noop"
+	case InputStepMouse:
+		return "mouse"
+	case InputStepKeyboard:
+		return "keyboard"
+	case InputStepPause:
+		return "pause"
+	default:
+		return "unknown"
+	}
+}
+
 // InputStep is one executable sequence step. Mouse and keyboard steps may
 // contain pause events; they are executed by the corresponding device API.
 type InputStep struct {
@@ -110,8 +125,9 @@ func TextStep(text string, profile TypingProfile) InputStep {
 	return KeyboardStep(profile.Events(text)...)
 }
 
-// Run executes a sequence with this client. On failure it attempts to release
-// confirmed presses that had a matching release in the sequence.
+// Run validates the whole sequence before sending any events, then executes it
+// with this client. On failure it attempts to release confirmed presses that
+// had a matching release in the sequence.
 func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
 	return c.withInput(ctx, func(ctx context.Context) error {
 		return c.runInput(ctx, sequence.Steps)
@@ -120,17 +136,8 @@ func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
 
 func (c *Client) runInput(ctx context.Context, steps []InputStep) (err error) {
 	var holds inputHolds
-	for _, step := range steps {
-		switch step.Kind {
-		case InputStepMouse:
-			for _, event := range step.Mouse {
-				holds.expect(mouseControl(event))
-			}
-		case InputStepKeyboard:
-			for _, event := range step.Keyboard {
-				holds.expect(keyboardControl(event))
-			}
-		}
+	if err := validateInputSteps(steps, &holds); err != nil {
+		return err
 	}
 	defer func() {
 		if err != nil {
@@ -148,7 +155,7 @@ func (c *Client) runInput(ctx context.Context, steps []InputStep) (err error) {
 			if len(step.Mouse) == 0 {
 				continue
 			}
-			if err := sendBatches(ctx, step.Mouse, validateMouseEvent, mousePause, c.backend.InjectMouse,
+			if err := sendBatches(ctx, step.Mouse, nil, mousePause, c.backend.InjectMouse,
 				func(event MouseEvent) { holds.confirm(mouseControl(event)) }); err != nil {
 				return err
 			}
@@ -156,7 +163,7 @@ func (c *Client) runInput(ctx context.Context, steps []InputStep) (err error) {
 			if len(step.Keyboard) == 0 {
 				continue
 			}
-			if err := sendBatches(ctx, step.Keyboard, validateKeyboardEvent, keyboardPause, c.backend.InjectKeyboard,
+			if err := sendBatches(ctx, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
 				func(event KeyboardEvent) { holds.confirm(keyboardControl(event)) }); err != nil {
 				return err
 			}
