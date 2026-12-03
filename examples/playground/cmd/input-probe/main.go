@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,8 +68,23 @@ func openClient(ctx context.Context, opts ...makc.Option) (*makc.Client, error) 
 		makc.WithKeyboardInjection(makc.KeyboardInjectionSendInput))...)
 }
 
+func probeTags() (tags [2]uintptr, err error) {
+	// Use a width that survives the Windows/ARM64 hook path observed in the VM.
+	for tags[0] == 0 || tags[1] == 0 || tags[0] == tags[1] {
+		var data [8]byte
+		if _, err := rand.Read(data[:]); err != nil {
+			return tags, err
+		}
+		tags[0] = uintptr(binary.LittleEndian.Uint32(data[:4]) & 0x7fffffff)
+		tags[1] = uintptr(binary.LittleEndian.Uint32(data[4:]) & 0x7fffffff)
+	}
+	return tags, nil
+}
+
 func observe(ctx context.Context, output io.Writer, tagA, tagB uintptr) (err error) {
-	client, err := openClient(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	client, err := openClient(ctx, makc.WithInputTag(0))
 	if err != nil {
 		return err
 	}
@@ -83,10 +100,13 @@ func observe(ctx context.Context, output io.Writer, tagA, tagB uintptr) (err err
 	if err := encoder.Encode(observation{Ready: true}); err != nil {
 		return err
 	}
-	for i := 0; i < 2*samplesPerSender; {
+	var matched, otherInjected, zeroTags, lowWordMatches int
+	for matched < 2*samplesPerSender {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("observer stopped after %d matching moves and %d other injected moves "+
+				"(%d zero tags, %d matching low 32 bits): %w",
+				matched, otherInjected, zeroTags, lowWordMatches, ctx.Err())
 		case event, ok := <-listener.Events:
 			if !ok {
 				if err := listener.Wait(); err != nil {
@@ -94,7 +114,19 @@ func observe(ctx context.Context, output io.Writer, tagA, tagB uintptr) (err err
 				}
 				return errors.New("observer stopped before collecting all test events")
 			}
-			if event.Kind != makc.InputEventMouseMove || (event.ExtraInfo != tagA && event.ExtraInfo != tagB) {
+			if event.Kind != makc.InputEventMouseMove {
+				continue
+			}
+			if event.ExtraInfo != tagA && event.ExtraInfo != tagB {
+				if event.Injected {
+					otherInjected++
+					if event.ExtraInfo == 0 {
+						zeroTags++
+					} else if uint32(event.ExtraInfo) == uint32(tagA) ||
+						uint32(event.ExtraInfo) == uint32(tagB) {
+						lowWordMatches++
+					}
+				}
 				continue
 			}
 			if err := encoder.Encode(observation{
@@ -102,27 +134,29 @@ func observe(ctx context.Context, output io.Writer, tagA, tagB uintptr) (err err
 			}); err != nil {
 				return err
 			}
-			i++
+			matched++
 		}
 	}
 	return nil
 }
 
 func runProbe(ctx context.Context, output, stderr io.Writer) (err error) {
+	tags, err := probeTags()
+	if err != nil {
+		return err
+	}
 	clients := make([]*makc.Client, 0, 2)
 	defer func() {
 		for _, client := range clients {
 			err = errors.Join(err, client.Close())
 		}
 	}()
-	var tags [2]uintptr
-	for i := range tags {
-		client, err := openClient(ctx)
+	for _, tag := range tags {
+		client, err := openClient(ctx, makc.WithInputTag(tag))
 		if err != nil {
 			return err
 		}
 		clients = append(clients, client)
-		tags[i] = client.InputTag()
 	}
 	origin, err := clients[0].Mouse.Position(ctx)
 	if err != nil {
@@ -216,7 +250,7 @@ func runProbe(ctx context.Context, output, stderr io.Writer) (err error) {
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("observer timed out or was canceled: %w", ctx.Err())
+			return errors.Join(err, ctx.Err())
 		}
 		return err
 	}

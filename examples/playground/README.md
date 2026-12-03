@@ -101,6 +101,13 @@ from the evaluator. This is a delivery check for tagged input, not a model or
 an accuracy estimate for arbitrary desktop events. The live Windows run
 requires a logged-in desktop; the report logic can also be tested headlessly.
 
+On Windows 11 ARM64 in Parallels, the full-width default tag did not match
+what the hook received, although its low 32 bits matched. The probe now
+uses distinct, nonzero 31-bit test tags. With those tags the VM test
+observed and attributed all 16 movements, and all 16 retained the
+injected flag. This observation is specific to the tested path; it does
+not change the library's default tags.
+
 ## Verification
 
 ```sh

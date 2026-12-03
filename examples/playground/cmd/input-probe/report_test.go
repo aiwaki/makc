@@ -7,6 +7,14 @@ import (
 	"testing"
 )
 
+func TestProbeTagsFitTheObservedWindowsTagWidth(t *testing.T) {
+	tags, err := probeTags()
+	if err != nil || tags[0] == 0 || tags[1] == 0 || tags[0] == tags[1] ||
+		tags[0] > 0x7fffffff || tags[1] > 0x7fffffff {
+		t.Fatalf("unexpected probe tags: %v, %v", tags, err)
+	}
+}
+
 func TestAttributionDoesNotUseInjectedFlags(t *testing.T) {
 	var report probeReport
 	for _, injected := range []bool{false, true} {
