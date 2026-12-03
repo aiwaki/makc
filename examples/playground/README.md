@@ -12,6 +12,10 @@ The browser workbench and the headless `inspect` command are the stable
 surface. Native replay and gesture recognition remain separate, optional
 tools.
 
+Open the [hosted Playground](https://aiwaki.github.io/makc/) without
+installing anything. GitHub Pages serves the same static files as the
+latest stable Playground release, not development builds.
+
 ## Run from the ZIP
 
 Download `makc-playground.zip` and `makc-playground.zip.sha256` from the

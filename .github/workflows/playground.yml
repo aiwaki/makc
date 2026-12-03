@@ -94,3 +94,50 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
             --title "makc Playground ${GITHUB_REF_NAME#playground-}" \
             --notes-file playground-release-notes.md makc-playground.zip makc-playground.zip.sha256
+
+  pages:
+    name: Deploy stable Playground to GitHub Pages
+    needs: [verify, publish]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && needs.verify.result == 'success' &&
+      (needs.publish.result == 'success' ||
+      (github.ref == 'refs/heads/codex/makc-playground' && needs.publish.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: playground-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Fetch and verify the newest stable Playground release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tags="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')"
+          tag="$(printf '%s\n' "$tags" | grep -Ex 'playground-v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)"
+          test -n "$tag"
+          stage="$RUNNER_TEMP/playground-release"
+          gh release download "$tag" --dir "$stage" \
+            --pattern makc-playground.zip --pattern makc-playground.zip.sha256
+          cd "$stage"
+          shasum -a 256 -c makc-playground.zip.sha256
+          site="$RUNNER_TEMP/playground-site"
+          unzip -q makc-playground.zip -d "$site"
+          test -f "$site/index.html"
+          test -f "$site/playground.wasm"
+          printf 'Deploying %s\n' "$tag"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/playground-site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
