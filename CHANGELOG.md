@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-03
 
 - Added offline `InputSequence.Validate()` and `DryRun()` with step counts,
   programmed pauses, backend requirements, and warnings about unpaired input.
@@ -20,6 +20,9 @@ for tagged releases.
 - Added `NewTestClient` for headless tests of partial sends, cancellation, and
   release behavior. It records attempted batches and tracks confirmed input
   state in memory without sending real input.
+
+**Wayland verification:** This release has not been tested end to end in a live
+Wayland desktop session.
 
 ## [0.3.1] - 2026-12-03
 
