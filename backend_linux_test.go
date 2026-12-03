@@ -174,7 +174,9 @@ func TestPortalCanceledReplyDBusIntegration(t *testing.T) {
 	if err := server.Export(remote, portalObjectPath, portalRemoteDesktop); err != nil {
 		t.Fatal(err)
 	}
-	client, err := dbus.ConnectSessionBus()
+	startup, endStartup := context.WithCancel(context.Background())
+	client, err := connectPortalSessionBus(startup)
+	endStartup()
 	if err != nil {
 		t.Fatal(err)
 	}

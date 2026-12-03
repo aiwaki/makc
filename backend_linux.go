@@ -117,7 +117,7 @@ func newSystemBackend(ctx context.Context, cfg config) (systemBackend, error) {
 		portal = p
 	}
 
-	x11, _ := newLinuxX11Display()
+	x11, _ := newLinuxX11Display(ctx)
 
 	return &linuxBackend{
 		device:            device,

@@ -48,10 +48,73 @@ func managedTestClient(b systemBackend) *Client {
 type positionTestBackend struct {
 	managedTestBackend
 	position func(context.Context) (Point, error)
+	size     func(context.Context) (Point, error)
 }
 
 func (b *positionTestBackend) CursorPos(ctx context.Context) (Point, error) {
 	return b.position(ctx)
+}
+
+func (b *positionTestBackend) ScreenSize(ctx context.Context) (Point, error) {
+	return b.size(ctx)
+}
+
+func TestCloseCancelsPendingMouseQueries(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		query func(*Mouse, context.Context) (Point, error)
+	}{
+		{"Position", (*Mouse).Position},
+		{"ScreenSize", (*Mouse).ScreenSize},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			started, stopped, abort := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			defer close(abort)
+			read := func(ctx context.Context) (Point, error) {
+				close(started)
+				defer close(stopped)
+				select {
+				case <-ctx.Done():
+					return Point{}, ctx.Err()
+				case <-abort:
+					return Point{}, errors.New("test stopped a blocked query")
+				}
+			}
+			b := &positionTestBackend{position: read, size: read}
+			b.close = func() error {
+				select {
+				case <-stopped:
+					return nil
+				default:
+					return errors.New("backend closed before the query returned")
+				}
+			}
+			c := managedTestClient(b)
+			result := make(chan error, 1)
+			go func() {
+				_, err := tt.query(c.Mouse, context.Background())
+				result <- err
+			}()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("mouse query did not start")
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- c.Close() }()
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Close did not cancel the pending query")
+			}
+			if err := <-result; !errors.Is(err, context.Canceled) {
+				t.Fatalf("mouse query returned %v, want context.Canceled", err)
+			}
+		})
+	}
 }
 
 func TestMouseGesturesReadPositionInsideInputOperation(t *testing.T) {

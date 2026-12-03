@@ -83,7 +83,7 @@ func openPortalInjector(ctx context.Context, mask uint32, absolute bool) (*porta
 		return nil, errors.New("makc: portal session needs at least one device class")
 	}
 
-	conn, err := dbus.ConnectSessionBus()
+	conn, err := connectPortalSessionBus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("makc: connect session bus for portal: %w", err)
 	}
@@ -109,6 +109,29 @@ func openPortalInjector(ctx context.Context, mask uint32, absolute bool) (*porta
 		return nil, joinError(err, pi.Close())
 	}
 	return pi, nil
+}
+
+func connectPortalSessionBus(ctx context.Context) (*dbus.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// godbus closes its socket when the connection context is canceled,
+	// unblocking Auth or Hello. Detach startup cancellation after connecting.
+	lifetime, cancel := context.WithCancel(context.Background())
+	detach := context.AfterFunc(ctx, cancel)
+	conn, err := dbus.ConnectSessionBus(dbus.WithContext(lifetime))
+	detach()
+	if startupErr := ctx.Err(); startupErr != nil {
+		cancel()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil, startupErr
+	}
+	if err != nil {
+		cancel()
+	}
+	return conn, err
 }
 
 func bindPortalNotify(conn *dbus.Conn) func(context.Context, string, ...any) error {
