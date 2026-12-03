@@ -9,8 +9,6 @@ import (
 	"github.com/aiwaki/makc"
 )
 
-const MaxSteps = 64
-
 type Step struct {
 	Kind     string `json:"kind"`
 	Action   string `json:"action,omitempty"`
@@ -36,6 +34,10 @@ func DescribeError(err error) *Problem {
 	var problem *Problem
 	if errors.As(err, &problem) {
 		return problem
+	}
+	var documentErr *documentStepError
+	if errors.As(err, &documentErr) {
+		return &Problem{Step: documentErr.index, Message: documentErr.err.Error()}
 	}
 	var validation *makc.SequenceValidationError
 	if errors.As(err, &validation) {
@@ -66,10 +68,20 @@ func Inspect(steps []Step) (Inspection, error) {
 	return inspection, err
 }
 
+// InspectAnalysis validates a larger scenario without waiting or creating a client.
+func InspectAnalysis(steps []Step) (Inspection, error) {
+	_, inspection, err := compile(steps, analysisLimits)
+	return inspection, err
+}
+
 // Compile validates the scenario and freezes the sequence used by the planner.
 func Compile(steps []Step) (makc.InputSequence, Inspection, error) {
-	if len(steps) > MaxSteps {
-		return makc.InputSequence{}, Inspection{}, &Problem{-1, fmt.Sprintf("A scenario can have at most %d steps.", MaxSteps)}
+	return compile(steps, replayLimits)
+}
+
+func compile(steps []Step, limits scenarioLimits) (makc.InputSequence, Inspection, error) {
+	if len(steps) > limits.steps {
+		return makc.InputSequence{}, Inspection{}, &Problem{-1, fmt.Sprintf("A scenario can have at most %d steps.", limits.steps)}
 	}
 	var inspection Inspection
 	inspection.Path = []PathPoint{{Step: -1}}
@@ -91,8 +103,8 @@ func Compile(steps []Step) (makc.InputSequence, Inspection, error) {
 	if err != nil {
 		return makc.InputSequence{}, Inspection{}, err
 	}
-	if plan.PauseDuration > 15*time.Second {
-		return makc.InputSequence{}, Inspection{}, &Problem{-1, "Programmed pauses cannot total more than 15 seconds."}
+	if limits.totalPause != 0 && plan.PauseDuration > limits.totalPause {
+		return makc.InputSequence{}, Inspection{}, &Problem{-1, fmt.Sprintf("Programmed pauses cannot total more than %d seconds.", limits.totalPause/time.Second)}
 	}
 	inspection.Plan = plan
 	for i, step := range plan.Steps {

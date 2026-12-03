@@ -64,10 +64,19 @@ validates the file and prints the dry-run plan, backend requirements, and
 warnings with one-based step numbers. It does not print typed text, honor
 simulation fault settings, wait for pauses, or open a system input backend.
 
+For offline analysis, `inspect` accepts up to 1 MiB and 1,024 steps, with
+no total pause cap. The browser and native runner still limit a scenario
+to 64 KiB, 64 steps, and 15 seconds of programmed pauses. A single pause
+can be at most 5 seconds in either profile.
+
 Browser import uses the same version 1 decoder. Both tools reject malformed
 JSON, unsupported versions, or unknown fields. The browser keeps the
 optional `fault` settings so that re-importing an export can reproduce the
 same simulation.
+
+Use [makc MCP](mcp/README.md) to validate, page through a dry-run plan, or
+simulate a failure from an MCP client. It runs locally over stdio without
+accessing the desktop or sending system input.
 
 ## Replay in a native test window
 

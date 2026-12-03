@@ -1,0 +1,95 @@
+name: makc MCP
+
+on:
+  push:
+    tags:
+      - 'makc-mcp-v*'
+  pull_request:
+    paths:
+      - 'examples/playground/**'
+      - '.github/workflows/makc-mcp.yml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: stdio (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux-amd64}
+          - {runner: ubuntu-24.04-arm, target: linux-arm64}
+          - {runner: macos-15-intel, target: darwin-amd64}
+          - {runner: macos-15, target: darwin-arm64}
+          - {runner: windows-2025, target: windows-amd64, extension: .exe}
+          - {runner: windows-11-arm, target: windows-arm64, extension: .exe}
+    defaults:
+      run:
+        working-directory: examples/playground/mcp
+        shell: bash
+    env:
+      CGO_ENABLED: '0'
+      GOWORK: 'off'
+      ASSET: makc-mcp-${{ matrix.target }}${{ matrix.extension }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/playground/mcp/go.mod
+          cache-dependency-path: examples/playground/mcp/go.sum
+      - name: Build and verify the release binary
+        run: |
+          test "$(go env GOHOSTOS)-$(go env GOHOSTARCH)" = "$TARGET"
+          test -z "$(gofmt -l ./*.go)"
+          mkdir -p dist
+          go build -mod=readonly -trimpath -o "dist/$ASSET" .
+          MAKC_MCP_BINARY="dist/$ASSET" go test -mod=readonly -v ./...
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/makc-mcp-v')
+        with:
+          name: makc-mcp-${{ matrix.target }}
+          path: examples/playground/mcp/dist/${{ env.ASSET }}
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/makc-mcp-v')
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: makc-mcp-*
+          path: assets
+          merge-multiple: true
+      - name: Publish makc MCP without changing the latest library release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#makc-mcp-v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(awk '$1 == "version" && $2 == "=" { gsub(/"/, "", $3); print $3 }' examples/playground/mcp/main.go)" = "$version"
+          awk -v heading="## v$version" '
+            $0 == heading { selected = 1; next }
+            selected && /^## / { exit }
+            selected { print }
+          ' examples/playground/mcp/RELEASE_NOTES.md > release-notes.md
+          grep -q '[^[:space:]]' release-notes.md
+          cd assets
+          files=(makc-mcp-*)
+          [[ "${#files[@]}" == 6 ]]
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
+            --title "makc MCP v$version" --notes-file ../release-notes.md "${files[@]}" SHA256SUMS

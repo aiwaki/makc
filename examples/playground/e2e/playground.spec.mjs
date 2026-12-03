@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 const inspect = process.env.MAKC_PLAYGROUND_INSPECT;
 const pageErrors = new WeakMap();
@@ -112,6 +113,19 @@ test("download, import and inspect the same scenario", async ({ page }, testInfo
   await expect(page.getByText("Scenario imported", { exact: true })).toBeVisible();
   await assertPlan(page, 520);
   expect(await exportScenario(page, testInfo.outputPath("roundtrip.json"))).toEqual(exported);
+});
+
+test("the MCP compatibility fixture has the same plan in WASM and inspect", async ({ page }) => {
+  const file = fileURLToPath(new URL("../testdata/corner-replay.json", import.meta.url));
+  await input(page).setInputFiles(file);
+  await expect(page.getByText("Scenario imported", { exact: true })).toBeVisible();
+  await expect(page.locator("#metrics .metric")).toHaveText([
+    /^6\s*Steps$/, /^3\s*Input events$/, /^1\.36 s\s*Programmed pauses$/,
+  ]);
+  await expect(page.locator("#requirements li")).toHaveText(["Absolute move"]);
+  const plan = execFileSync(inspect, [file], { encoding: "utf8" });
+  expect(plan).toContain("Dry run: 6 steps, 3 input events, 1.36s programmed pauses");
+  expect(plan).toContain("Requirements: absolute-move");
 });
 
 test("broken or incompatible files do not change the editor", async ({ page }) => {

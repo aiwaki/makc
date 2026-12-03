@@ -45,7 +45,7 @@ func TestInspectPlaygroundExport(t *testing.T) {
 }
 
 func TestInspectRejectsInvalidInput(t *testing.T) {
-	many := strings.Repeat(`{"kind":"pause","delayMs":0},`, 64)
+	many := strings.Repeat(`{"kind":"pause","delayMs":0},`, 1024)
 	for _, tt := range []struct {
 		name, input, want string
 	}{
@@ -55,8 +55,8 @@ func TestInspectRejectsInvalidInput(t *testing.T) {
 		{"unknown field", `{"version":1,"steps":[{"kind":"move","z":1}]}`, `step 1: json: unknown field "z"`},
 		{"malformed step", `{"version":1,"steps":[{"kind":"pause","delayMs":"180"}]}`, "step 1: json: cannot unmarshal"},
 		{"invalid step", `{"version":1,"steps":[{"kind":"pause","delayMs":0},{"kind":"move","x":2}]}`, "step 2: Enter integer"},
-		{"too many steps", `{"version":1,"steps":[` + many + `{"kind":"pause","delayMs":0}]}`, "no more than 64 steps"},
-		{"too large", strings.Repeat(" ", 65537), "exceeds 64 KiB"},
+		{"too many steps", `{"version":1,"steps":[` + many + `{"kind":"pause","delayMs":0}]}`, "no more than 1024 steps"},
+		{"too large", strings.Repeat(" ", 1024*1024+1), "exceeds 1024 KiB"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out strings.Builder
@@ -65,6 +65,20 @@ func TestInspectRejectsInvalidInput(t *testing.T) {
 				t.Fatalf("got error %v and output %q, want %q and no output", err, out.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestInspectPlansLongScenariosWithoutWaiting(t *testing.T) {
+	const n = 1024
+	source := `{"version":1,"steps":[` + strings.Repeat(`{"kind":"pause","delayMs":5000},`, n-1) +
+		`{"kind":"pause","delayMs":5000}]}`
+	var out strings.Builder
+	if err := run([]string{"-"}, strings.NewReader(source), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "Dry run: 1024 steps, 0 input events, 1h25m20s programmed pauses\n") ||
+		!strings.Contains(out.String(), "1024  pause") {
+		t.Errorf("unexpected plan: %.160s", out.String())
 	}
 }
 

@@ -8,8 +8,6 @@ import (
 	"io"
 )
 
-const MaxScenarioBytes = 64 * 1024
-
 type Document struct {
 	Steps []Step          `json:"steps"`
 	Fault json.RawMessage `json:"fault,omitempty"`
@@ -25,12 +23,30 @@ func ReadScenario(input io.Reader) ([]Step, error) {
 // ReadDocument retains the editor's optional fault settings without making
 // them part of the native dry-run or replay.
 func ReadDocument(input io.Reader) (Document, error) {
-	data, err := io.ReadAll(io.LimitReader(input, MaxScenarioBytes+1))
+	return readDocument(input, replayLimits)
+}
+
+// ReadAnalysisScenario decodes a version 1 document for offline inspection only.
+func ReadAnalysisScenario(input io.Reader) ([]Step, error) {
+	document, err := readDocument(input, analysisLimits)
+	return document.Steps, err
+}
+
+type documentStepError struct {
+	index int
+	err   error
+}
+
+func (e *documentStepError) Error() string { return fmt.Sprintf("step %d: %v", e.index+1, e.err) }
+func (e *documentStepError) Unwrap() error { return e.err }
+
+func readDocument(input io.Reader, limits scenarioLimits) (Document, error) {
+	data, err := io.ReadAll(io.LimitReader(input, limits.bytes+1))
 	if err != nil {
 		return Document{}, fmt.Errorf("read scenario: %w", err)
 	}
-	if len(data) > MaxScenarioBytes {
-		return Document{}, errors.New("scenario file exceeds 64 KiB")
+	if int64(len(data)) > limits.bytes {
+		return Document{}, fmt.Errorf("scenario file exceeds %d KiB", limits.bytes/1024)
 	}
 	var document struct {
 		Version int               `json:"version"`
@@ -51,15 +67,15 @@ func ReadDocument(input io.Reader) (Document, error) {
 	if document.Steps == nil {
 		return Document{}, errors.New("expected a steps array")
 	}
-	if len(document.Steps) > MaxSteps {
-		return Document{}, fmt.Errorf("expected no more than %d steps", MaxSteps)
+	if len(document.Steps) > limits.steps {
+		return Document{}, fmt.Errorf("expected no more than %d steps", limits.steps)
 	}
 	steps := make([]Step, len(document.Steps))
 	for i, raw := range document.Steps {
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&steps[i]); err != nil {
-			return Document{}, fmt.Errorf("step %d: %w", i+1, err)
+			return Document{}, &documentStepError{index: i, err: err}
 		}
 	}
 	return Document{Steps: steps, Fault: document.Fault}, nil

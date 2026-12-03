@@ -45,11 +45,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		defer file.Close()
 		input = file
 	}
-	steps, err := engine.ReadScenario(input)
+	steps, err := engine.ReadAnalysisScenario(input)
 	if err != nil {
 		return err
 	}
-	inspection, err := engine.Inspect(steps)
+	inspection, err := engine.InspectAnalysis(steps)
 	if err != nil {
 		problem := engine.DescribeError(err)
 		if problem.Step >= 0 {
