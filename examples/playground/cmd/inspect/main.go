@@ -2,8 +2,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,8 +11,6 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 )
-
-const maxScenarioBytes = 64 * 1024
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
@@ -49,7 +45,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		defer file.Close()
 		input = file
 	}
-	steps, err := readScenario(input)
+	steps, err := engine.ReadScenario(input)
 	if err != nil {
 		return err
 	}
@@ -63,52 +59,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	_, err = io.WriteString(stdout, formatPlan(steps, inspection))
 	return err
-}
-
-func readScenario(input io.Reader) ([]engine.Step, error) {
-	data, err := io.ReadAll(io.LimitReader(input, maxScenarioBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read scenario: %w", err)
-	}
-	if len(data) > maxScenarioBytes {
-		return nil, errors.New("scenario file exceeds 64 KiB")
-	}
-	var document struct {
-		Version int               `json:"version"`
-		Steps   []json.RawMessage `json:"steps"`
-		Fault   json.RawMessage   `json:"fault"`
-	}
-	if err := decode(data, &document); err != nil {
-		return nil, fmt.Errorf("invalid scenario: %w", err)
-	}
-	if document.Version != 1 {
-		return nil, errors.New("expected a version 1 scenario")
-	}
-	if document.Steps == nil {
-		return nil, errors.New("expected a steps array")
-	}
-	if len(document.Steps) > engine.MaxSteps {
-		return nil, fmt.Errorf("expected no more than %d steps", engine.MaxSteps)
-	}
-	steps := make([]engine.Step, len(document.Steps))
-	for i, raw := range document.Steps {
-		if err := decode(raw, &steps[i]); err != nil {
-			return nil, fmt.Errorf("step %d: %w", i+1, err)
-		}
-	}
-	return steps, nil
-}
-
-func decode(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
-		return errors.New("unexpected data after JSON value")
-	}
-	return nil
 }
 
 func formatPlan(steps []engine.Step, inspection engine.Inspection) string {

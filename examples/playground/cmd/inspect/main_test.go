@@ -56,7 +56,7 @@ func TestInspectRejectsInvalidInput(t *testing.T) {
 		{"malformed step", `{"version":1,"steps":[{"kind":"pause","delayMs":"180"}]}`, "step 1: json: cannot unmarshal"},
 		{"invalid step", `{"version":1,"steps":[{"kind":"pause","delayMs":0},{"kind":"move","x":2}]}`, "step 2: Enter integer"},
 		{"too many steps", `{"version":1,"steps":[` + many + `{"kind":"pause","delayMs":0}]}`, "no more than 64 steps"},
-		{"too large", strings.Repeat(" ", maxScenarioBytes+1), "exceeds 64 KiB"},
+		{"too large", strings.Repeat(" ", 65537), "exceeds 64 KiB"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out strings.Builder

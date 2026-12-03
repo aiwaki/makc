@@ -34,6 +34,23 @@ validates the file and prints the dry-run plan, backend requirements, and
 warnings with one-based step numbers. It does not print typed text, honor
 simulation fault settings, wait for pauses, or open a system input backend.
 
+## Replay in a native test window
+
+On macOS with `swiftc` available, open a local test window from an export:
+
+```sh
+bash examples/playground/native-preview.sh /path/to/makc-scenario.json
+```
+
+The Go planner validates the file before the window opens. Select **Run in
+test window** to start. **Stop**, Escape, or switching away stops the replay.
+The window shows a local pointer, click target, and event trace. Mouse button
+and key events are delivered to its own AppKit view. Pointer moves and scroll
+are visualized locally; keys are shown by name rather than mapped to physical
+macOS key codes. No system cursor movement, background or global input,
+Accessibility permission, or browser-to-desktop service is used. Simulation
+fault settings stay in the browser demo.
+
 ## Verification
 
 ```sh
