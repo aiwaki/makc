@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Build and simulate input sequences with the makc WebAssembly playground.">
+    <title>makc Playground</title>
+    <link rel="icon" href="mascot.png" type="image/png">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <div class="brand">
+          <img src="mascot.png" alt="" width="35" height="39">
+          <strong>makc</strong>
+          <span class="brand-divider" aria-hidden="true"></span>
+          <span class="brand-section">Playground</span>
+        </div>
+        <div class="top-status">
+          <span class="sandbox-label"><span class="icon i-shield-check" aria-hidden="true"></span> Simulation only</span>
+          <span id="engine-status" class="engine-status" role="status" data-state="loading"><span aria-hidden="true"></span><span id="engine-label">Loading WASM</span></span>
+        </div>
+      </div>
+    </header>
+
+    <main class="shell workspace">
+      <div class="workbench-header">
+        <div class="workbench-title">
+          <span class="workbench-mark" aria-hidden="true"><span class="icon i-route"></span></span>
+          <div>
+            <p class="section-label">Input sequences</p>
+            <h1>Scenario workbench</h1>
+          </div>
+        </div>
+        <div class="workbench-actions">
+          <div class="icon-group">
+            <button type="button" class="icon-button" id="import-button" title="Import scenario JSON" aria-label="Import scenario JSON"><span class="icon i-upload" aria-hidden="true"></span></button>
+            <button type="button" class="icon-button" id="export-button" title="Export scenario JSON" aria-label="Export scenario JSON"><span class="icon i-download" aria-hidden="true"></span></button>
+            <button type="button" class="icon-button" id="reset-button" title="Reset to example" aria-label="Reset to example"><span class="icon i-rotate-ccw" aria-hidden="true"></span></button>
+          </div>
+          <input type="file" id="scenario-file" accept="application/json,.json" hidden>
+          <button type="button" class="primary-button" id="run-button" disabled><span class="icon i-play" aria-hidden="true"></span><span>Run simulation</span></button>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <section class="editor" aria-labelledby="scenario-heading">
+          <div class="panel-header">
+            <h2 id="scenario-heading">Scenario <span id="step-count" class="count">0</span></h2>
+            <div class="step-menu-anchor">
+              <button type="button" class="secondary-button" id="add-step" aria-expanded="false" aria-controls="step-menu"><span class="icon i-plus" aria-hidden="true"></span> Add step</button>
+              <div id="step-menu" class="step-menu" hidden></div>
+            </div>
+          </div>
+          <ol class="step-list" id="steps"></ol>
+          <div class="editor-footer">
+            <span id="file-status" role="status"></span>
+          </div>
+        </section>
+
+        <section class="inspector" aria-labelledby="inspector-heading">
+          <div class="panel-header inspector-header">
+            <h2 id="inspector-heading">Inspector</h2>
+            <div class="tab-list" role="tablist" aria-label="Inspector view">
+              <button type="button" id="plan-tab" role="tab" aria-selected="true" aria-controls="plan-panel"><span class="icon i-list" aria-hidden="true"></span> Dry run</button>
+              <button type="button" id="trace-tab" role="tab" aria-selected="false" aria-controls="trace-panel" tabindex="-1"><span class="icon i-zap" aria-hidden="true"></span> Run trace</button>
+            </div>
+          </div>
+
+          <div class="status-message" id="problem" role="alert" hidden></div>
+          <div id="metrics" class="metrics" aria-live="polite"></div>
+
+          <figure class="pointer-board">
+            <figcaption class="board-header">
+              <span><span class="icon i-crosshair" aria-hidden="true"></span> Pointer preview</span>
+              <span class="board-legend" id="chart-legend"><i></i> Planned</span>
+            </figcaption>
+            <canvas id="pointer-canvas" role="img" aria-label="Planned pointer path"></canvas>
+            <div class="board-footer">
+              <span>Cursor coordinates</span>
+              <span id="end-point" class="mono">x: 0 &nbsp; y: 0</span>
+            </div>
+          </figure>
+
+          <div id="plan-panel" class="view-panel" role="tabpanel" aria-labelledby="plan-tab">
+            <section class="requirements" aria-labelledby="requirements-heading">
+              <h3 id="requirements-heading" class="section-label">Backend requirements</h3>
+              <ul id="requirements" class="requirement-list"></ul>
+            </section>
+            <div id="warnings" class="warnings" aria-live="polite"></div>
+          </div>
+
+          <div id="trace-panel" class="view-panel" role="tabpanel" aria-labelledby="trace-tab" hidden>
+            <section id="trace-content" class="trace-content" aria-live="polite"></section>
+          </div>
+
+          <section class="fault-config" aria-labelledby="fault-heading">
+            <div class="fault-header">
+              <h3 id="fault-heading"><span class="icon i-zap" aria-hidden="true"></span> Simulated fault</h3>
+              <div class="fault-modes" id="fault-modes" aria-label="Fault mode">
+                <button type="button" data-mode="none" aria-pressed="false">None</button>
+                <button type="button" data-mode="partial" aria-pressed="true">Partial send</button>
+                <button type="button" data-mode="cancel" aria-pressed="false">Cancel</button>
+              </div>
+            </div>
+            <div class="fault-fields" id="fault-fields">
+              <label class="field"><span>Failing step</span><select id="fault-step" aria-label="Failing step"></select></label>
+              <label class="field"><span>Accepted events</span><input id="fault-count" aria-label="Accepted events" type="number" min="0" max="1" value="1" step="1" inputmode="numeric"></label>
+            </div>
+          </section>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
