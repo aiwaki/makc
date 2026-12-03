@@ -98,10 +98,13 @@ jobs:
   pages:
     name: Deploy stable Playground to GitHub Pages
     needs: [verify, publish]
+    # Pages uses the commit SHA as the deployment version. Reserve ordinary
+    # commits for their release tags; a repair can opt in a separate commit.
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && needs.verify.result == 'success' &&
       (needs.publish.result == 'success' ||
-      (github.ref == 'refs/heads/codex/makc-playground' && needs.publish.result == 'skipped')) }}
+      (github.ref == 'refs/heads/codex/makc-playground' && needs.publish.result == 'skipped' &&
+      vars.MAKC_PLAYGROUND_PAGES_REFRESH_SHA == github.sha)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -141,3 +144,20 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify the deployed HTML and WASM
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          site="$RUNNER_TEMP/playground-site"
+          for attempt in {1..6}; do
+            query="?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt"
+            if curl -fsSL --max-time 15 "${PAGES_URL%/}/$query" -o "$RUNNER_TEMP/live-index.html" &&
+               cmp -s "$site/index.html" "$RUNNER_TEMP/live-index.html" &&
+               curl -fsSL --max-time 15 "${PAGES_URL%/}/playground.wasm$query" -o "$RUNNER_TEMP/live-playground.wasm" &&
+               cmp -s "$site/playground.wasm" "$RUNNER_TEMP/live-playground.wasm"; then
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "GitHub Pages is not serving the verified archive." >&2
+          exit 1
