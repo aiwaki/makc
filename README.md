@@ -223,13 +223,30 @@ seq := makc.NewInputSequence(
 client.Run(ctx, seq)
 ```
 
+Call `seq.Validate()` to check every step before opening a client, or
+`seq.DryRun()` for the per-step event counts, programmed pauses, required
+backend operations, and warnings about unmatched presses or releases. Both
+work offline: they do not open a backend, request permissions, or send input.
+The plan describes what a sequence needs, not what the current desktop
+supports. `SequenceValidationError` gives the zero-based step and event
+indices. `Run` also validates the full sequence before sending any events.
+
+```sh
+go run ./examples/sequence -dry-run -click -text "hello"
+```
+
 On cancellation or an error, `Run` and paired helpers such as `TapWithHold`
 and `DragFrom` attempt to release keys and buttons whose matching releases
 did not complete. On Wayland this includes a press that may have reached
-the portal before the reply wait was canceled. Check the returned error
-for cleanup failures. Explicit `Press`, `Release`, and `Inject` calls give
-you manual control. `Client.Close` cancels active operations and listeners
-before it closes the backend.
+the portal before the reply wait was canceled. Use `errors.As` to inspect
+`*makc.SequenceExecutionError`: `StepIndex` is zero-based, `Err` is the
+original failure, and `ReleaseErr` is non-nil if cleanup failed. `errors.Is`
+and `errors.As` can also find causes inside either failure. Validation errors
+and cancellations while waiting to run do not get an execution step index.
+
+Explicit `Press`, `Release`, and `Inject` calls give you manual control.
+`Client.Close` cancels active operations and listeners before it closes the
+backend.
 
 `Fast`, `Balanced`, and `Careful` presets bundle interval timing for the most
 common cases:
@@ -238,6 +255,32 @@ common cases:
 profile := makc.BalancedInputProfile(42) // seed
 client.Keyboard.TypeTextWithProfile(ctx, "hello", profile.Typing)
 ```
+
+### Testing without a desktop
+
+Use `NewTestClient` instead of `Open` in tests. It uses the same execution,
+cancellation, and release code as a platform client, without opening a desktop
+backend or sending real input. A nil callback accepts all events. A callback
+can accept only a prefix, return an error, or wait for its context to be canceled.
+
+```go
+client, recorder := makc.NewTestClient(func(ctx context.Context, batch makc.TestBatch) (int, error) {
+	if len(batch.Keyboard) == 2 {
+		return 1, io.ErrShortWrite // Accept the press, then fail before the release.
+	}
+	return batch.Len(), nil // Accept the later release attempt.
+})
+defer client.Close()
+
+err := client.Keyboard.Tap(ctx, makc.KeyA)
+fmt.Println(errors.Is(err, io.ErrShortWrite)) // true
+fmt.Println(recorder.Batches()[1].Batch.Keyboard[0].State) // up
+```
+
+The recorder includes each attempted batch, its confirmed event count, and any
+error. `Keyboard.Down` and `Mouse.Down` report in-memory state, so a failed
+release leaves the control held. Device listening and display information are
+unsupported. Programmed pauses still apply during execution.
 
 ---
 
@@ -250,6 +293,8 @@ Common entry points:
 - `Client.Keyboard.{Tap, TapWithHold, Combo, TypeText, ScanTap, State, Inject}`
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`
 - `Client.Run(ctx, sequence)` / `Client.RunSteps(ctx, steps...)`
+- `InputSequence.Validate()` / `InputSequence.DryRun()` for offline checks
+- `makc.NewTestClient(send)` for headless execution tests and batch recording
 - `Client.Capabilities(ctx)` / `Client.RuntimeInfo(ctx)` for diagnostics
 
 Movement / timing primitives:

@@ -47,6 +47,9 @@ const (
 	// interface for Wayland sessions. Requires the user to approve a
 	// permission dialog the first time Open is called with this backend.
 	MouseInjectionXDGPortal
+
+	// MouseInjectionTest is reported by clients created with NewTestClient.
+	MouseInjectionTest
 )
 
 func (b MouseInjectionBackend) String() string {
@@ -63,6 +66,8 @@ func (b MouseInjectionBackend) String() string {
 		return "uinput"
 	case MouseInjectionXDGPortal:
 		return "xdgportal"
+	case MouseInjectionTest:
+		return "test"
 	default:
 		return "unknown"
 	}
@@ -95,6 +100,9 @@ const (
 	// KeyboardInjectionXDGPortal uses the XDG desktop portal RemoteDesktop
 	// interface for Wayland sessions.
 	KeyboardInjectionXDGPortal
+
+	// KeyboardInjectionTest is reported by clients created with NewTestClient.
+	KeyboardInjectionTest
 )
 
 func (b KeyboardInjectionBackend) String() string {
@@ -111,6 +119,8 @@ func (b KeyboardInjectionBackend) String() string {
 		return "uinput"
 	case KeyboardInjectionXDGPortal:
 		return "xdgportal"
+	case KeyboardInjectionTest:
+		return "test"
 	default:
 		return "unknown"
 	}
@@ -236,6 +246,9 @@ func OpenContext(ctx context.Context, opts ...Option) (*Client, error) {
 		}
 	}
 
+	if cfg.mouseInjection == MouseInjectionTest || cfg.keyboardInjection == KeyboardInjectionTest {
+		return nil, unsupported("use NewTestClient for the test backend")
+	}
 	if cfg.portalAbsolute && cfg.mouseInjection != MouseInjectionXDGPortal {
 		return nil, unsupported("absolute portal pointer requires the XDG Portal mouse backend")
 	}
@@ -246,13 +259,16 @@ func OpenContext(ctx context.Context, opts ...Option) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, joinError(err, backend.Close())
 	}
+	return newClient(backend), nil
+}
 
+func newClient(backend systemBackend) *Client {
 	c := &Client{
 		backend: backend,
 	}
 	c.Mouse = &Mouse{client: c}
 	c.Keyboard = &Keyboard{client: c}
-	return c, nil
+	return c
 }
 
 // InputTag returns the backend tag used by this client for injected inputs when

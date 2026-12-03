@@ -90,3 +90,8 @@ jobs:
       - run: go test -mod=readonly ./...
         if: runner.os == 'Windows'
       - run: go vet -mod=readonly ./...
+      - name: Test the headless client without platform backends
+        if: runner.os == 'Linux'
+        run: |
+          runner="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -mod=readonly -exec="$runner" -run '^(TestHeadless|ExampleNewTestClient)' .

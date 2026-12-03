@@ -3,7 +3,9 @@ package makc
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -196,6 +198,83 @@ func TestRunReleasesPairedHoldsAcrossSteps(t *testing.T) {
 	)
 	if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(released, []string{"a", "mouse"}) {
 		t.Fatalf("RunSteps returned %v and released %v", err, released)
+	}
+	var stepErr *SequenceExecutionError
+	if !errors.As(err, &stepErr) || stepErr.StepIndex != 2 || stepErr.Err != context.Canceled || stepErr.ReleaseErr != nil {
+		t.Fatalf("expected cancellation before step 2 and successful release, got %+v", stepErr)
+	}
+}
+
+func TestRunReportsFailedStepAndSeparateReleaseErrors(t *testing.T) {
+	cause := errors.New("send failed")
+	partial := &batchError{confirmed: 1, err: cause}
+	releaseB := &fs.PathError{Op: "release", Path: "key b", Err: fs.ErrPermission}
+	releaseA := errors.New("could not release key a")
+	var released []Key
+	b := &managedTestBackend{keyboard: func(_ context.Context, events []KeyboardEvent) error {
+		if len(events) == 2 && events[0] == KeyDownEvent(KeyB) && events[1] == KeyDownEvent(KeyC) {
+			return partial
+		}
+		if len(events) != 1 {
+			t.Fatalf("unexpected keyboard batch: %+v", events)
+		}
+		if events[0] == KeyDownEvent(KeyA) {
+			return nil
+		}
+		released = append(released, events[0].Key)
+		switch events[0] {
+		case KeyUpEvent(KeyB):
+			return releaseB
+		case KeyUpEvent(KeyA):
+			return releaseA
+		default:
+			t.Fatalf("unexpected release: %+v", events[0])
+			return nil
+		}
+	}}
+	err := managedTestClient(b).RunSteps(context.Background(),
+		KeyboardStep(KeyDownEvent(KeyA)),
+		PauseStep(0),
+		KeyboardStep(KeyDownEvent(KeyB), KeyDownEvent(KeyC)),
+		KeyboardStep(KeyUpEvent(KeyC), KeyUpEvent(KeyB), KeyUpEvent(KeyA)),
+	)
+	var stepErr *SequenceExecutionError
+	if !errors.As(err, &stepErr) || stepErr.StepIndex != 2 || stepErr.Err != partial {
+		t.Fatalf("got %v, want the partial send error at step 2", err)
+	}
+	if !reflect.DeepEqual(released, []Key{KeyB, KeyA}) {
+		t.Fatalf("release order = %v, want [b a]", released)
+	}
+	if !errors.Is(stepErr.ReleaseErr, releaseB) || !errors.Is(stepErr.ReleaseErr, releaseA) || errors.Is(stepErr.ReleaseErr, cause) {
+		t.Fatalf("release error does not isolate both cleanup failures: %v", stepErr.ReleaseErr)
+	}
+	for _, target := range []error{cause, releaseA, releaseB, fs.ErrPermission} {
+		if !errors.Is(err, target) {
+			t.Errorf("errors.Is(%v) could not find %v", err, target)
+		}
+	}
+	var sent *batchError
+	var release *fs.PathError
+	if !errors.As(err, &sent) || sent != partial || !errors.As(err, &release) || release != releaseB {
+		t.Fatalf("errors.As could not recover both typed causes from %v", err)
+	}
+	for _, want := range []string{"step 2", "send failed", "release held input"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error message %q is missing %q", err, want)
+		}
+	}
+}
+
+func TestRunReportsFailedStepWithoutReleaseError(t *testing.T) {
+	cause := errors.New("move failed")
+	b := &managedTestBackend{mouse: func(context.Context, []MouseEvent) error { return cause }}
+	err := managedTestClient(b).RunSteps(context.Background(), InputStep{}, MoveStep(Rel(1, 0)))
+	var stepErr *SequenceExecutionError
+	if !errors.As(err, &stepErr) || stepErr.StepIndex != 1 || stepErr.Err != cause || stepErr.ReleaseErr != nil {
+		t.Fatalf("want step 1 with only the move failure, got %v", err)
+	}
+	if causes := stepErr.Unwrap(); len(causes) != 1 || causes[0] != cause || !errors.Is(err, cause) {
+		t.Fatalf("unexpected causes: %v", causes)
 	}
 }
 
