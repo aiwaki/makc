@@ -3,9 +3,13 @@
 package makc
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -14,6 +18,54 @@ import (
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 )
+
+func TestOpenContextCancelsPortalAuthentication(t *testing.T) {
+	address := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "bus"), Net: "unix"}
+	server, err := net.ListenUnix("unix", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+dbus.EscapeBusAddressValue(address.Name))
+	if err := server.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		c, err := OpenContext(ctx, WithMouseXDGPortal(), WithKeyboardXDGPortal())
+		if c != nil {
+			_ = c.Close()
+		}
+		done <- err
+	}()
+	peer, err := server.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	input := bufio.NewReader(peer)
+	if _, err := input.ReadString('\n'); err != nil {
+		t.Fatalf("waiting for D-Bus authentication to start: %v", err)
+	}
+	// This local test peer deliberately never answers the authentication request.
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("OpenContext returned %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OpenContext remained blocked in authentication after cancellation")
+	}
+	if _, err := input.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("D-Bus authentication socket was not closed: %v", err)
+	}
+}
 
 func TestPortalCanceledReplyReleasesPairedDown(t *testing.T) {
 	for _, tt := range []struct {

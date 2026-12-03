@@ -45,6 +45,61 @@ func managedTestClient(b systemBackend) *Client {
 	return c
 }
 
+type positionTestBackend struct {
+	managedTestBackend
+	position func(context.Context) (Point, error)
+}
+
+func (b *positionTestBackend) CursorPos(ctx context.Context) (Point, error) {
+	return b.position(ctx)
+}
+
+func TestMouseGesturesReadPositionInsideInputOperation(t *testing.T) {
+	want := Point{X: 100, Y: 200}
+	profile := LinearMovement(2, 0)
+	for _, tt := range []struct {
+		name string
+		run  func(*Mouse, context.Context) error
+	}{
+		{"MoveToProfile", func(m *Mouse, ctx context.Context) error {
+			return m.MoveToProfile(ctx, want, profile)
+		}},
+		{"Drag", func(m *Mouse, ctx context.Context) error {
+			return m.Drag(ctx, ButtonLeft, want, profile)
+		}},
+		{"DragBy", func(m *Mouse, ctx context.Context) error {
+			return m.DragBy(ctx, ButtonLeft, 10, 20, profile)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var end Point
+			b := &positionTestBackend{}
+			c := managedTestClient(b)
+			c.initLife()
+			b.position = func(context.Context) (Point, error) {
+				if len(c.input) != 1 {
+					return Point{}, errors.New("position read before reserving the input queue")
+				}
+				return Point{X: 90, Y: 180}, nil
+			}
+			b.mouse = func(_ context.Context, events []MouseEvent) error {
+				for _, event := range events {
+					if event.Kind == MouseEventMove {
+						end = Point{X: event.Move.X, Y: event.Move.Y}
+					}
+				}
+				return nil
+			}
+			if err := tt.run(c.Mouse, context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if end != want {
+				t.Fatalf("gesture ended at %+v, want %+v", end, want)
+			}
+		})
+	}
+}
+
 func TestRunReleasesPairedHoldsAcrossSteps(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
