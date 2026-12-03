@@ -126,14 +126,20 @@ func TestClientRunInputSequenceCanceled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
+	var stepErr *SequenceExecutionError
+	if errors.As(err, &stepErr) {
+		t.Fatalf("Run canceled before execution, got a step error: %v", stepErr)
+	}
 }
 
 func TestClientRunInputSequenceUnknownStep(t *testing.T) {
 	client := newSequenceTestClient(&sequenceTestBackend{})
 
 	err := client.Run(context.Background(), NewInputSequence(InputStep{Kind: 99}))
-	if !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("Run() error = %v, want ErrUnsupported", err)
+	var invalid *SequenceValidationError
+	var stepErr *SequenceExecutionError
+	if !errors.Is(err, ErrUnsupported) || !errors.As(err, &invalid) || errors.As(err, &stepErr) {
+		t.Fatalf("Run() error = %v, want only a validation error wrapping ErrUnsupported", err)
 	}
 }
 

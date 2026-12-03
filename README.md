@@ -238,10 +238,15 @@ go run ./examples/sequence -dry-run -click -text "hello"
 On cancellation or an error, `Run` and paired helpers such as `TapWithHold`
 and `DragFrom` attempt to release keys and buttons whose matching releases
 did not complete. On Wayland this includes a press that may have reached
-the portal before the reply wait was canceled. Check the returned error
-for cleanup failures. Explicit `Press`, `Release`, and `Inject` calls give
-you manual control. `Client.Close` cancels active operations and listeners
-before it closes the backend.
+the portal before the reply wait was canceled. Use `errors.As` to inspect
+`*makc.SequenceExecutionError`: `StepIndex` is zero-based, `Err` is the
+original failure, and `ReleaseErr` is non-nil if cleanup failed. `errors.Is`
+and `errors.As` can also find causes inside either failure. Validation errors
+and cancellations while waiting to run do not get an execution step index.
+
+Explicit `Press`, `Release`, and `Inject` calls give you manual control.
+`Client.Close` cancels active operations and listeners before it closes the
+backend.
 
 `Fast`, `Balanced`, and `Careful` presets bundle interval timing for the most
 common cases:

@@ -2,6 +2,7 @@ package makc
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -125,57 +126,87 @@ func TextStep(text string, profile TypingProfile) InputStep {
 	return KeyboardStep(profile.Events(text)...)
 }
 
+// SequenceExecutionError identifies the zero-based step that failed or could
+// not start because the context was canceled. Err is the original failure.
+// ReleaseErr is nil unless releasing held input failed. Both errors can be
+// inspected through errors.Is and errors.As.
+type SequenceExecutionError struct {
+	StepIndex  int
+	Err        error
+	ReleaseErr error
+}
+
+func (e *SequenceExecutionError) Error() string {
+	message := fmt.Sprintf("makc: sequence step %d: %v", e.StepIndex, e.Err)
+	if e.ReleaseErr != nil {
+		message += "\n" + e.ReleaseErr.Error()
+	}
+	return message
+}
+
+func (e *SequenceExecutionError) Unwrap() []error {
+	var causes []error
+	if e.Err != nil {
+		causes = append(causes, e.Err)
+	}
+	if e.ReleaseErr != nil {
+		causes = append(causes, e.ReleaseErr)
+	}
+	return causes
+}
+
 // Run validates the whole sequence before sending any events, then executes it
-// with this client. On failure it attempts to release confirmed presses that
-// had a matching release in the sequence.
+// with this client. If a step fails, Run attempts to release confirmed presses
+// that had a matching release in the sequence and returns a
+// *SequenceExecutionError. Validation errors and errors waiting to run are
+// returned without that wrapper.
 func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
 	return c.withInput(ctx, func(ctx context.Context) error {
 		return c.runInput(ctx, sequence.Steps)
 	})
 }
 
-func (c *Client) runInput(ctx context.Context, steps []InputStep) (err error) {
+func (c *Client) runInput(ctx context.Context, steps []InputStep) error {
 	var holds inputHolds
 	if err := validateInputSteps(steps, &holds); err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			err = joinError(err, holds.release(ctx, c.backend))
-		}
-	}()
-	for _, step := range steps {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		switch step.Kind {
-		case InputStepNone:
-			continue
-		case InputStepMouse:
-			if len(step.Mouse) == 0 {
-				continue
+	for i, step := range steps {
+		if err := c.runInputStep(ctx, step, &holds); err != nil {
+			return &SequenceExecutionError{
+				StepIndex:  i,
+				Err:        err,
+				ReleaseErr: holds.release(ctx, c.backend),
 			}
-			if err := sendBatches(ctx, step.Mouse, nil, mousePause, c.backend.InjectMouse,
-				func(event MouseEvent) { holds.confirm(mouseControl(event)) }); err != nil {
-				return err
-			}
-		case InputStepKeyboard:
-			if len(step.Keyboard) == 0 {
-				continue
-			}
-			if err := sendBatches(ctx, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
-				func(event KeyboardEvent) { holds.confirm(keyboardControl(event)) }); err != nil {
-				return err
-			}
-		case InputStepPause:
-			if err := sleepContext(ctx, step.Duration); err != nil {
-				return err
-			}
-		default:
-			return unsupported("unknown input sequence step")
 		}
 	}
 	return nil
+}
+
+func (c *Client) runInputStep(ctx context.Context, step InputStep, holds *inputHolds) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch step.Kind {
+	case InputStepNone:
+		return nil
+	case InputStepMouse:
+		if len(step.Mouse) == 0 {
+			return nil
+		}
+		return sendBatches(ctx, step.Mouse, nil, mousePause, c.backend.InjectMouse,
+			func(event MouseEvent) { holds.confirm(mouseControl(event)) })
+	case InputStepKeyboard:
+		if len(step.Keyboard) == 0 {
+			return nil
+		}
+		return sendBatches(ctx, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
+			func(event KeyboardEvent) { holds.confirm(keyboardControl(event)) })
+	case InputStepPause:
+		return sleepContext(ctx, step.Duration)
+	default:
+		return unsupported("unknown input sequence step")
+	}
 }
 
 // RunSteps executes steps with this client.

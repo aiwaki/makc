@@ -12,6 +12,9 @@ for tagged releases.
   programmed pauses, backend requirements, and warnings about unpaired input.
 - `Run` checks every step before sending any input. Validation errors include
   zero-based step and event locations.
+- Failed steps now return `SequenceExecutionError` with a zero-based step
+  index and a separate release error. Both causes remain visible through
+  `errors.Is` and `errors.As`.
 - Added `-dry-run` to the sequence example. It does not open a backend or report
   the contents of text events.
 
