@@ -81,6 +81,26 @@ reports the failed step and any separate cleanup error.
   the command rejects them before opening the portal. There is no fallback
   if a session does not provide the portal.
 
+## Measure tag attribution across processes
+
+In an interactive Windows VM, place the pointer on the primary display
+with no mouse buttons held. Run from PowerShell:
+
+```powershell
+go build -o input-probe.exe ./examples/playground/cmd/input-probe
+.\input-probe.exe --local-test
+```
+
+The command starts a separate observer and sends eight one-pixel mouse
+movements per test client through Win32 SendInput. It does not click or type,
+and does not record coordinates, keys, or unrelated input. No manual samples
+are required. The observer leaves real OS events unchanged. The JSON report
+counts the original injection flags for each client, then evaluates two
+views: attribution with the tag alone, and abstention when the tag is hidden
+from the evaluator. This is a delivery check for tagged input, not a model or
+an accuracy estimate for arbitrary desktop events. The live Windows run
+requires a logged-in desktop; the report logic can also be tested headlessly.
+
 ## Verification
 
 ```sh
