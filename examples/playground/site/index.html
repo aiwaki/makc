@@ -17,10 +17,12 @@
           <strong>makc</strong>
           <span class="brand-divider" aria-hidden="true"></span>
           <span class="brand-section">Playground</span>
+          <a id="build-version" class="version-link" href="https://github.com/aiwaki/makc/releases" target="_blank" rel="noopener" title="Playground release notes">Dev</a>
         </div>
         <div class="top-status">
           <span class="sandbox-label"><span class="icon i-shield-check" aria-hidden="true"></span> Simulation only</span>
           <span id="engine-status" class="engine-status" role="status" data-state="loading"><span aria-hidden="true"></span><span id="engine-label">Loading WASM</span></span>
+          <a class="source-link" href="https://github.com/aiwaki/makc" target="_blank" rel="noopener" title="makc project on GitHub">GitHub <span class="icon i-external-link" aria-hidden="true"></span></a>
         </div>
       </div>
     </header>
@@ -32,6 +34,7 @@
           <div>
             <p class="section-label">Input sequences</p>
             <h1>Scenario workbench</h1>
+            <p class="workbench-native">System input: <a id="native-runner-link" href="https://github.com/aiwaki/makc/blob/codex/makc-playground/examples/playground/README.md#run-on-your-own-desktop" target="_blank" rel="noopener">native <code>makc-run</code> only</a></p>
           </div>
         </div>
         <div class="workbench-actions">
@@ -79,7 +82,7 @@
             </figcaption>
             <canvas id="pointer-canvas" role="img" aria-label="Planned pointer path"></canvas>
             <div class="board-footer">
-              <span>Cursor coordinates</span>
+              <span>Preview coordinates</span>
               <span id="end-point" class="mono">x: 0 &nbsp; y: 0</span>
             </div>
           </figure>

@@ -16,10 +16,14 @@ Open the [hosted Playground](https://aiwaki.github.io/makc/) without
 installing anything. GitHub Pages serves the same static files as the
 latest stable Playground release, not development builds.
 
+The header links to the GitHub project and the loaded build's release
+notes. The browser only draws a preview of the pointer; real system
+input requires the separate native [makc-run](#run-on-your-own-desktop).
+
 ## Run from the ZIP
 
 Download `makc-playground.zip` and `makc-playground.zip.sha256` from the
-[Playground release](https://github.com/aiwaki/makc/releases/tag/playground-v1.0.0).
+[Playground release](https://github.com/aiwaki/makc/releases/tag/playground-v1.0.1).
 In the download directory:
 
 ```sh

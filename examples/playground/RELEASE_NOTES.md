@@ -1,5 +1,24 @@
 # makc Playground release notes
 
+## v1.0.1: Build information and native runner link
+
+The header now shows the version of the WASM build it loaded and links
+to that release and the GitHub project. The workbench links to the
+separate native `makc-run` tool for real system input. Browser runs only
+simulate the scenario: the pointer preview does not move the OS cursor.
+
+Open the [online Playground](https://aiwaki.github.io/makc/), or download
+the ZIP and its checksum to run it locally without Go:
+
+```sh
+shasum -a 256 -c makc-playground.zip.sha256
+unzip makc-playground.zip -d playground
+python3 -m http.server 4173 --bind 127.0.0.1 --directory playground
+```
+
+In the local browser, open [makc Playground](http://127.0.0.1:4173/).
+The Go library release is unchanged.
+
 ## v1.0.0: Stable WebAssembly workbench
 
 The browser workbench and the headless `inspect` command are the stable

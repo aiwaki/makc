@@ -12,6 +12,8 @@ import (
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 )
 
+var playgroundVersion = "dev"
+
 type request struct {
 	Steps []engine.Step `json:"steps"`
 	Fault engine.Fault  `json:"fault"`
@@ -106,6 +108,6 @@ func main() {
 		return nil
 	})
 	js.Global().Set("makcPlayground", map[string]any{"import": decodeDocument, "plan": plan, "run": run, "stop": stop})
-	js.Global().Call("postMessage", map[string]any{"type": "ready"})
+	js.Global().Call("postMessage", map[string]any{"type": "ready", "version": playgroundVersion})
 	select {}
 }

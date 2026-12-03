@@ -21,6 +21,29 @@ test.afterEach(({ page }) => {
 const input = (page) => page.locator("#scenario-file");
 const point = (page, x, y) => page.getByRole("img", { name: `Planned pointer path ending at ${x}, ${y}` });
 
+test("build version and project links stay visible on a narrow screen", async ({ page }) => {
+  const project = "https://github.com/aiwaki/makc";
+  const version = page.locator("#build-version");
+  const tag = process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined;
+  const expected = tag?.replace(/^playground-/, "") ?? process.env.MAKC_PLAYGROUND_VERSION;
+  if (expected) await expect(version).toHaveText(expected === "dev" ? "Dev" : expected);
+  const label = await version.innerText();
+  expect(label).toMatch(/^(Dev|v\d+\.\d+\.\d+)$/);
+  const versionRef = label === "Dev" ? "codex/makc-playground" : `playground-${label}`;
+  await expect(version).toHaveAttribute("href", label === "Dev" ? `${project}/releases` : `${project}/releases/tag/${versionRef}`);
+  const source = page.getByRole("link", { name: "GitHub", exact: true });
+  const runner = page.getByRole("link", { name: "native makc-run only" });
+  await expect(source).toHaveAttribute("href", project);
+  await expect(runner).toHaveAttribute("href", `${project}/blob/${versionRef}/examples/playground/README.md#run-on-your-own-desktop`);
+
+  await page.setViewportSize({ width: 320, height: 780 });
+  await expect(version).toBeInViewport();
+  await expect(source).toBeInViewport();
+  await expect(runner).toBeInViewport();
+  await expect(page.getByText("Simulation only", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 async function assertPlan(page, x = 480) {
   const metrics = page.locator("#metrics .metric");
   await expect(metrics).toHaveText([/^6\s*Steps$/, /^7\s*Input events$/, /^180 ms\s*Programmed pauses$/]);

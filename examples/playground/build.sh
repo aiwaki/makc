@@ -8,6 +8,15 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 cd "$root"
 
+version="${MAKC_PLAYGROUND_VERSION:-dev}"
+if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" == playground-* ]]; then
+  version="${GITHUB_REF_NAME#playground-}"
+fi
+if [[ "$version" != dev && ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'Expected a Playground version like v1.0.0 or dev.\n' >&2
+  exit 1
+fi
+
 goroot="$(go env GOROOT)"
 runtime="$goroot/lib/wasm/wasm_exec.js"
 if [[ ! -f "$runtime" ]]; then
@@ -18,7 +27,8 @@ if [[ ! -f "$runtime" ]]; then
   exit 1
 fi
 
-GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$out/playground.wasm" ./examples/playground/cmd/wasm
+GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -mod=readonly -trimpath \
+  -ldflags "-X=main.playgroundVersion=$version" -o "$out/playground.wasm" ./examples/playground/cmd/wasm
 cp -R "$demo/site/." "$out/"
 cp "$runtime" "$out/wasm_exec.js"
 cp "$root/.github/assets/mascot.png" "$out/mascot.png"

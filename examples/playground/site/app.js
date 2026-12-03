@@ -45,6 +45,7 @@ let timer;
 const worker = new Worker("./worker.js");
 worker.addEventListener("message", ({ data }) => {
   if (data.type === "ready") {
+    showRelease(data.version);
     setEngine("ready", "WASM ready");
     schedulePlan(0);
   } else if (data.type === "engine-error") {
@@ -79,6 +80,16 @@ worker.addEventListener("message", ({ data }) => {
   }
 });
 worker.addEventListener("error", () => engineFailed("Could not start the WebAssembly worker."));
+
+function showRelease(version) {
+  if (typeof version !== "string" || !/^v\d+\.\d+\.\d+$/.test(version)) return;
+  const project = "https://github.com/aiwaki/makc";
+  const tag = `playground-${version}`;
+  const link = $("#build-version");
+  link.textContent = version;
+  link.href = `${project}/releases/tag/${tag}`;
+  $("#native-runner-link").href = `${project}/blob/${tag}/examples/playground/README.md#run-on-your-own-desktop`;
+}
 
 function setEngine(state, text) {
   engine = state;
