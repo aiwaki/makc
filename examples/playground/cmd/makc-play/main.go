@@ -136,18 +136,24 @@ func run(opts options) error {
 	defer stop()
 	observeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	observer := exec.CommandContext(observeCtx, filepath.Join(dir, "pattern-check"+suffix), observerArgs(opts, verify)...)
+	observer.Stderr = os.Stderr
+	return launch(ctx, cancel, observer, replay.Run, os.Stdout, startupTimeout, finalObservation, verify)
+}
+
+func observerArgs(opts options, verify *assertion) []string {
 	args := []string{"-live", "-announce-ready", "-idle", observerIdle.String()}
 	if verify != nil {
 		args = append(args, "-gate", string(verify.gate))
 	}
-	if opts.model == "" {
-		args = append(args, "route="+opts.scenario)
-	} else {
-		args = append(args, "-model", opts.model)
+	switch {
+	case opts.model != "":
+		return append(args, "-model", opts.model)
+	case verify != nil:
+		return append(args, "-route-check", opts.scenario)
+	default:
+		return append(args, "route="+opts.scenario)
 	}
-	observer := exec.CommandContext(observeCtx, filepath.Join(dir, "pattern-check"+suffix), args...)
-	observer.Stderr = os.Stderr
-	return launch(ctx, cancel, observer, replay.Run, os.Stdout, startupTimeout, finalObservation, verify)
 }
 
 func launch(ctx context.Context, stopObserver context.CancelFunc, observer *exec.Cmd, replay func() error, output io.Writer, startup, settle time.Duration, verify *assertion) error {

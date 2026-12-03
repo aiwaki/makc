@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,26 @@ func TestParseObservationIsOptIn(t *testing.T) {
 	}
 	if _, err := parse([]string{"-observe", "-expect", "check", "my route.json"}); err == nil {
 		t.Fatal("accepted a model gesture with a route template")
+	}
+}
+
+func TestObserverArgumentsKeepRouteChecksSeparate(t *testing.T) {
+	assert := &assertion{"route", replaygate.Dir("test gate")}
+	const scenario = "my route.json"
+	for _, tt := range []struct {
+		opts options
+		gate *assertion
+		want []string
+	}{
+		{options{scenario: scenario}, nil, []string{"route=" + scenario}},
+		{options{scenario: scenario}, assert, []string{"-gate", "test gate", "-route-check", scenario}},
+		{options{scenario: scenario, model: "model.json"}, assert, []string{"-gate", "test gate", "-model", "model.json"}},
+	} {
+		got := observerArgs(tt.opts, tt.gate)
+		want := append([]string{"-live", "-announce-ready", "-idle", observerIdle.String()}, tt.want...)
+		if !slices.Equal(got, want) {
+			t.Errorf("observer arguments: got %q, want %q", got, want)
+		}
 	}
 }
 

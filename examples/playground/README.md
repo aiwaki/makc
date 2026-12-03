@@ -5,6 +5,9 @@ dry-run plan, and simulating partial sends or cancellation. The browser runs
 the existing Go planner and `NewTestClient` in a worker. It never opens a
 system input backend, requests permissions, or sends real input.
 
+See the [release notes](RELEASE_NOTES.md) for what was verified and where
+recognition can still miss.
+
 ## Run locally
 
 From the repository root, with a full Go installation (including
@@ -172,17 +175,26 @@ from a fresh cursor position before replay is released. Mouse motion during
 review and the countdown cannot satisfy the assertion. Exit code 0 means
 replay completed and the expected pattern was observed. Exit code 3 means
 replay completed but it was not observed. Other failures, including replay
-errors, are reported separately. A match still verifies the observed shape,
-not which process produced it or how an application responded.
+errors, are reported separately.
+
+Without a model, `-expect route` checks the scenario's actual screen
+positions in order, not just its shape. It accepts moves within 3 pixels
+of each waypoint (less for closely spaced points) and from 50 ms before
+to 250 ms after its scheduled offset from arming. Consecutive identical
+waypoints count once. Use an absolute starting point, then absolute or
+relative moves with any needed pauses. `-observe` without `-expect` still
+matches shapes without requiring the same position or scale. Neither mode
+proves which process produced the motion or how an app responded.
 
 `testdata/corner-fast.json` uses the same waypoints without pauses. It
 illustrates why successful replay does not guarantee observation: a polling
 observer may miss short-lived positions. The launcher never inserts pauses.
 
-In an interactive Windows 11 ARM64 VM, the paused corner replay matched
-`route` and exited 0. A separate replay of a `check` gesture completed and
-reported `check`, but exited 3 when `caret` was expected. The fast corner
-was also observed on that VM; a missed waypoint is possible, not guaranteed.
+In an interactive Windows 11 ARM64 VM, the paused corner passed the route
+check (exit 0). The fast corner completed replay but missed the route check
+(exit 3). A separate learned gesture test reported `check` and exited 3
+when `caret` was expected. These are sample runs, not guarantees about
+which waypoints a polling observer will see on other systems.
 
 For a cursor-only scenario, use the same export as the template and as the
 input to the runner. You can also run the tools yourself in two separate
@@ -199,6 +211,41 @@ position. The file provides the route to recognize, so this mode does not
 require a trained class for its shape. Very fast consecutive moves can go
 unseen between samples. If the scenario needs visible waypoints, include
 the corresponding pauses explicitly in the scenario.
+
+### Benchmark live gesture recognition
+
+On an idle, logged-in Windows test VM, run from the repository root:
+
+```powershell
+go build -o dist/live-gesture-pattern-check.exe ./examples/playground/cmd/pattern-check
+go test -c -o dist/live-gesture-bench.test.exe ./examples/playground/cmd/makc-run
+$env:MAKC_LIVE_GESTURE_BENCH = '1'
+$env:MAKC_LIVE_OBSERVER = (Resolve-Path dist/live-gesture-pattern-check.exe).Path
+.\dist\live-gesture-bench.test.exe '-test.run=^TestLiveGestureBenchmark$' -test.v
+Remove-Item Env:MAKC_LIVE_GESTURE_BENCH,Env:MAKC_LIVE_OBSERVER
+```
+
+The benchmark moves the cursor; it never clicks or types. Don't interact with
+the VM during the run. It replays five trials each of a right angle among
+other movements, a similar angled route, an incomplete route, and the same
+right angle with no pause between the last two moves. It uses a fresh
+`pattern-check` process and the same geometric template for every trial.
+
+The report counts misses, trials with false matches, and false match events.
+Every match in a negative trial is false. In a positive trial, a notification
+before the first leg starts or at least 400 ms after the last move returns is
+also false. `latency_ms` is the time from the last move returning to receipt
+of the first in-window match, including observation and pipe delay. A
+negative value means a match arrived before replay finished. The observer
+retains only its bounded in-memory recognition window; the report records
+no cursor coordinates. Misses and false matches are measurements, not test
+failures; a replay or observer error invalidates the run.
+
+In one Windows 11 ARM64 VM run, all five trials among other movements
+matched, with notifications arriving about 0 to 8 ms after the final move
+returned. Neither negative case matched in five trials, and all five fast
+trials reached the endpoint without a match. These results describe that
+run, not an accuracy guarantee or a minimum delay for other machines.
 
 ### Train a gesture model
 
@@ -251,8 +298,10 @@ calibration excluded the test participant on every fold. At the same
 calibration false-accept budget, coordinates alone recognized 567/600
 target strokes, coordinates plus turns recognized 576/600, and geometric
 templates recognized 569/600. False accepts among 4200 other strokes were
-17, 10, and 110 respectively. These are aggregate results from complete
-strokes and do not guarantee the same rates on an unsegmented cursor stream.
+17, 10, and 110 respectively. The hybrid required geometry and the
+turning-feature model to agree. It reduced false accepts to 7, but correct
+matches dropped to 541/600, so it remains a benchmark comparison. These
+results are from complete strokes, not an unsegmented cursor stream.
 
 ## Verification
 

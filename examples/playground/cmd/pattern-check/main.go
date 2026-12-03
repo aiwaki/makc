@@ -53,6 +53,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	duration := flags.Duration("duration", 0, "stop live observation after this duration")
 	idle := flags.Duration("idle", 300*time.Millisecond, "idle gap ending a stroke")
 	modelPath := flags.String("model", "", "load a trained gesture model")
+	routePath := flags.String("route-check", "", "check timed screen positions in a gated replay")
 	features := flags.Bool("features", false, "export the training features of labeled strokes from stdin")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -63,6 +64,9 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	}
 	if *gate != "" && (!*live || !*announce) {
 		return errors.New("gate requires live mode and readiness announcement")
+	}
+	if *routePath != "" && (*gate == "" || *modelPath != "" || len(args) != 0 || *features) {
+		return errors.New("route-check requires a live replay gate and no other matcher")
 	}
 	if *features {
 		if *live || len(args) != 0 || *modelPath != "" {
@@ -79,7 +83,13 @@ func run(args []string, input io.Reader, output io.Writer) error {
 
 	var matcher detector
 	var err error
-	if *modelPath != "" {
+	if *routePath != "" {
+		var steps []engine.Step
+		steps, err = readScenario(*routePath)
+		if err == nil {
+			matcher, err = compileRoute(steps)
+		}
+	} else if *modelPath != "" {
 		if len(args) != 0 {
 			return errors.New("choose either a model or named templates")
 		}
@@ -140,12 +150,8 @@ func loadTemplates(args []string, window int, threshold float64) (*patterns.Matc
 			return nil, fmt.Errorf("duplicate pattern %q", name)
 		}
 		names[name] = true
-		file, err := os.Open(path)
+		steps, err := readScenario(path)
 		if err != nil {
-			return nil, err
-		}
-		steps, readErr := engine.ReadScenario(file)
-		if err := errors.Join(readErr, file.Close()); err != nil {
 			return nil, fmt.Errorf("pattern %q: %w", name, err)
 		}
 		p, err := compile(name, steps)
@@ -157,26 +163,43 @@ func loadTemplates(args []string, window int, threshold float64) (*patterns.Matc
 	return patterns.NewMatcher(compiled, window, threshold)
 }
 
-func compile(name string, steps []engine.Step) (patterns.Template, error) {
+func readScenario(path string) ([]engine.Step, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := engine.ReadScenario(file)
+	return steps, errors.Join(err, file.Close())
+}
+
+func cursorPlan(steps []engine.Step) (engine.Inspection, error) {
 	firstMove := true
 	for i, step := range steps {
 		switch step.Kind {
 		case "pause":
 		case "move":
 			if firstMove && step.Relative {
-				return patterns.Template{}, fmt.Errorf("step %d: the first move must be an absolute anchor", i+1)
+				return engine.Inspection{}, fmt.Errorf("step %d: the first move must be an absolute anchor", i+1)
 			}
 			firstMove = false
 		default:
-			return patterns.Template{}, fmt.Errorf("step %d: cursor templates contain only moves and pauses", i+1)
+			return engine.Inspection{}, fmt.Errorf("step %d: cursor scenarios contain only moves and pauses", i+1)
 		}
 	}
 	plan, err := engine.Inspect(steps)
 	if err != nil {
 		p := engine.DescribeError(err)
 		if p.Step >= 0 {
-			return patterns.Template{}, fmt.Errorf("step %d: %s", p.Step+1, p.Message)
+			return engine.Inspection{}, fmt.Errorf("step %d: %s", p.Step+1, p.Message)
 		}
+		return engine.Inspection{}, err
+	}
+	return plan, nil
+}
+
+func compile(name string, steps []engine.Step) (patterns.Template, error) {
+	plan, err := cursorPlan(steps)
+	if err != nil {
 		return patterns.Template{}, err
 	}
 	points := make([]patterns.Point, 0, len(plan.Path)-1)
@@ -288,6 +311,7 @@ func reportFinish(encoder *json.Encoder, matcher detector) error {
 }
 
 func followCursor(ctx context.Context, output io.Writer, matcher detector, idleTimeout time.Duration, announce bool, gate replaygate.Dir, position func() (patterns.Point, error)) error {
+	_, fixedRoute := matcher.(*routeMatcher)
 	last, err := position()
 	if err != nil {
 		return err
@@ -337,7 +361,7 @@ func followCursor(ctx context.Context, output io.Writer, matcher detector, idleT
 				}
 				continue
 			}
-			if idle {
+			if idle && !fixedRoute {
 				if err := reportPoint(encoder, matcher, last); err != nil {
 					return err
 				}
