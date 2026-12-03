@@ -2,8 +2,14 @@ name: makc MCP
 
 on:
   push:
+    branches:
+      - codex/makc-playground
     tags:
       - 'makc-mcp-v*'
+    paths:
+      - '.github/workflows/makc-mcp.yml'
+      - 'examples/playground/mcp/**'
+      - 'examples/playground/internal/engine/**'
   pull_request:
     paths:
       - 'examples/playground/**'
@@ -45,15 +51,21 @@ jobs:
         with:
           go-version-file: examples/playground/mcp/go.mod
           cache-dependency-path: examples/playground/mcp/go.sum
+      - name: Check formatting
+        if: matrix.target == 'linux-amd64'
+        run: test -z "$(gofmt -l ./*.go)"
       - name: Build and verify the release binary
         run: |
-          test "$(go env GOHOSTOS)-$(go env GOHOSTARCH)" = "$TARGET"
-          test -z "$(gofmt -l ./*.go)"
+          host="$(go env GOHOSTOS | tr -d '\r')-$(go env GOHOSTARCH | tr -d '\r')"
+          if [[ "$host" != "$TARGET" ]]; then
+            echo "Expected a native Go toolchain for $TARGET, got $host" >&2
+            exit 1
+          fi
           mkdir -p dist
-          go build -mod=readonly -trimpath -o "dist/$ASSET" .
-          MAKC_MCP_BINARY="dist/$ASSET" go test -mod=readonly -v ./...
+          go build -buildvcs=false -mod=readonly -trimpath -o "dist/$ASSET" .
+          MAKC_MCP_BINARY="dist/$ASSET" go test -buildvcs=false -mod=readonly -v ./...
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/makc-mcp-v')
+        if: github.event_name == 'push'
         with:
           name: makc-mcp-${{ matrix.target }}
           path: examples/playground/mcp/dist/${{ env.ASSET }}
