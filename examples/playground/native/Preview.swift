@@ -237,9 +237,11 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) { finish("Stopped: window lost focus") }
+    func applicationDidResignActive(_ notification: Notification) { finish("Stopped: window lost focus") }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+#if !PLAYGROUND_TEST
 @main
 struct NativePreview {
     @MainActor
@@ -258,3 +260,4 @@ struct NativePreview {
         }
     }
 }
+#endif

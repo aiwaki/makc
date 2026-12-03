@@ -57,6 +57,15 @@ fault settings stay in the browser demo.
 go test -race ./examples/playground/...
 ```
 
+To test focus-loss cancellation in a logged-in macOS desktop session:
+
+```sh
+test_dir="$(mktemp -d)"
+swiftc -D PLAYGROUND_TEST -parse-as-library \
+  examples/playground/native/{Preview,FocusTest}.swift -o "$test_dir/focus-test"
+"$test_dir/focus-test"
+```
+
 The example scenario's selected fault accepts the first event of a click
 (button down) and rejects the second. Its trace shows the separate recovery
 release. Fault step numbers in the interface are one-based; Go indices are
