@@ -142,6 +142,23 @@ no saved input history, and no modification of the cursor path. A match
 describes the shape, not who produced it. Keyboard recognition is not
 inferred from pointer coordinates.
 
+### Recognize a scenario as it runs
+
+For a cursor-only scenario, use the same export as the template and as the
+input to the runner. Run these in two separate PowerShell windows:
+
+```powershell
+.\pattern-check.exe -live route=examples/playground/testdata/corner-replay.json
+.\makc-run.exe examples/playground/testdata/corner-replay.json
+```
+
+Confirm in the runner as usual. The observer only reads cursor coordinates;
+it does not insert a gesture or change waypoints, pauses, or the final
+position. The file provides the route to recognize, so this mode does not
+require a trained class for its shape. Very fast consecutive moves can go
+unseen between samples. If the scenario needs visible waypoints, include
+the corresponding pauses explicitly in the scenario.
+
 ### Train a gesture model
 
 The optional model mode evaluates completed strokes rather than matching
@@ -201,6 +218,15 @@ strokes and do not guarantee the same rates on an unsegmented cursor stream.
 ```sh
 go test -race ./examples/playground/...
 ```
+
+There is an opt-in Windows VM test for replay with and without a separate
+observer. Build the runner's tests with `go test -c -o replay.test.exe
+./examples/playground/cmd/makc-run`. Set `MAKC_LIVE_REPLAY_FIXTURE` to an
+absolute-move fixture such as `testdata/corner-replay.json` and
+`MAKC_LIVE_OBSERVER` to the built `pattern-check.exe`, then run
+`.\replay.test.exe '-test.run=TestLiveReplayWithObserver' -test.v`.
+Optionally set `MAKC_LIVE_MODEL` to the learned model when testing a
+`check` fixture. This test moves the desktop cursor but never clicks or types.
 
 To test focus-loss cancellation in a logged-in macOS desktop session:
 
