@@ -9,6 +9,7 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
+	"github.com/aiwaki/makc/examples/playground/internal/routeopts"
 )
 
 func TestRouteChecksTimedScreenPositions(t *testing.T) {
@@ -34,7 +35,7 @@ func TestRouteChecksTimedScreenPositions(t *testing.T) {
 		{"wrong order", []sample{{0, 180, 100}, {15, 100, 100}, {1280, 180, 160}}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			route, err := compileRoute(steps)
+			route, err := compileRoute(steps, routeopts.Defaults())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -55,6 +56,39 @@ func TestRouteChecksTimedScreenPositions(t *testing.T) {
 	}
 }
 
+func TestRouteUsesCustomTolerances(t *testing.T) {
+	steps, err := readScenario(filepath.Join("..", "..", "testdata", "corner-replay.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults := routeopts.Defaults()
+	custom := routeopts.Options{Radius: 5, Early: 100 * time.Millisecond, Late: 650 * time.Millisecond}
+	for _, tt := range []struct {
+		name string
+		opts routeopts.Options
+		want bool
+	}{
+		{"all custom", custom, true},
+		{"default radius", routeopts.Options{Radius: defaults.Radius, Early: custom.Early, Late: custom.Late}, false},
+		{"default early", routeopts.Options{Radius: custom.Radius, Early: defaults.Early, Late: custom.Late}, false},
+		{"default late", routeopts.Options{Radius: custom.Radius, Early: custom.Early, Late: defaults.Late}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			route, err := compileRoute(steps, tt.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Unix(1, 0)
+			route.observeAt(start, patterns.Point{X: 104, Y: 100})
+			route.observeAt(start.Add(1100*time.Millisecond), patterns.Point{X: 180, Y: 100})
+			_, got := route.observeAt(start.Add(1900*time.Millisecond), patterns.Point{X: 185, Y: 160})
+			if got != tt.want {
+				t.Fatalf("matched = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRouteResolvesRelativeMovesAndPreservesPauseOffsets(t *testing.T) {
 	steps, err := engine.ReadScenario(strings.NewReader(`{"version":1,"steps":[
 		{"kind":"move","x":100,"y":100},
@@ -66,7 +100,7 @@ func TestRouteResolvesRelativeMovesAndPreservesPauseOffsets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	route, err := compileRoute(steps)
+	route, err := compileRoute(steps, routeopts.Defaults())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +123,13 @@ func TestRouteResolvesRelativeMovesAndPreservesPauseOffsets(t *testing.T) {
 func TestRouteCheckRequiresLiveReplayGate(t *testing.T) {
 	err := run([]string{"-route-check", "ignored.json"}, strings.NewReader(""), io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "live replay gate") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestObserverRejectsCustomTolerancesOutsideRouteChecks(t *testing.T) {
+	err := run([]string{"-route-late", "700ms", "route=ignored.json"}, strings.NewReader(""), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "require -route-check") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

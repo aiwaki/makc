@@ -18,22 +18,26 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
 	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
+	"github.com/aiwaki/makc/examples/playground/internal/routeopts"
 )
 
 const (
-	usage            = "Usage: makc-play [-observe [-model model.json] [-expect name]] <scenario.json>"
+	usage            = "Usage: makc-play [-observe [-model model.json] [-expect name]] <scenario.json>\n       makc-play -observe -expect route [-route-radius px] [-route-early duration] [-route-late duration] <scenario.json>"
 	startupTimeout   = 8 * time.Second
 	observerIdle     = 300 * time.Millisecond
-	finalObservation = observerIdle + 100*time.Millisecond
+	observerDrain    = 100 * time.Millisecond
+	finalObservation = observerIdle + observerDrain
 )
 
 var errNoMatch = errors.New("expected pattern was not observed")
 
 type options struct {
-	scenario string
-	observe  bool
-	model    string
-	expect   string
+	scenario  string
+	observe   bool
+	model     string
+	expect    string
+	route     routeopts.Options
+	routeArgs []string
 }
 
 type assertion struct {
@@ -48,6 +52,7 @@ func parse(args []string) (options, error) {
 	flags.BoolVar(&opts.observe, "observe", false, "watch for cursor gestures without modifying desktop input")
 	flags.StringVar(&opts.model, "model", "", "model file instead of the scenario's own route template")
 	flags.StringVar(&opts.expect, "expect", "", "fail if this pattern is not observed during replay")
+	opts.route.Bind(flags)
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -63,8 +68,26 @@ func parse(args []string) (options, error) {
 	if opts.expect != "" && opts.model == "" && opts.expect != "route" {
 		return options{}, errors.New("the route template reports only the pattern named route")
 	}
+	opts.routeArgs = routeopts.ExplicitArgs(flags)
+	if len(opts.routeArgs) != 0 && !opts.fixedRoute() {
+		return options{}, errors.New("route tolerance flags require -observe -expect route without -model")
+	}
+	if err := opts.route.Validate(); err != nil {
+		return options{}, err
+	}
 	opts.scenario = flags.Arg(0)
 	return opts, nil
+}
+
+func (o options) fixedRoute() bool {
+	return o.expect == "route" && o.model == ""
+}
+
+func (o options) observationSettle() time.Duration {
+	if o.fixedRoute() {
+		return max(finalObservation, o.route.Late+observerDrain)
+	}
+	return finalObservation
 }
 
 func main() {
@@ -138,7 +161,7 @@ func run(opts options) error {
 	defer cancel()
 	observer := exec.CommandContext(observeCtx, filepath.Join(dir, "pattern-check"+suffix), observerArgs(opts, verify)...)
 	observer.Stderr = os.Stderr
-	return launch(ctx, cancel, observer, replay.Run, os.Stdout, startupTimeout, finalObservation, verify)
+	return launch(ctx, cancel, observer, replay.Run, os.Stdout, startupTimeout, opts.observationSettle(), verify)
 }
 
 func observerArgs(opts options, verify *assertion) []string {
@@ -150,7 +173,8 @@ func observerArgs(opts options, verify *assertion) []string {
 	case opts.model != "":
 		return append(args, "-model", opts.model)
 	case verify != nil:
-		return append(args, "-route-check", opts.scenario)
+		args = append(args, "-route-check", opts.scenario)
+		return append(args, opts.routeArgs...)
 	default:
 		return append(args, "route="+opts.scenario)
 	}

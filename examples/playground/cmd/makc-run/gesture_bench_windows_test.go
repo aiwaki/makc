@@ -16,6 +16,7 @@ import (
 	"github.com/aiwaki/makc"
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 const (
@@ -57,53 +58,12 @@ func TestLiveGestureBenchmark(t *testing.T) {
 	template := gestureTemplate(t, []makc.Point{anchor, corner, end})
 	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
 	defer cancel()
-	client, err := makc.OpenContext(ctx, makc.WithMouseInjection(makc.MouseInjectionSendInput))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	origin, err := client.Mouse.Position(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	screen, err := client.Mouse.ScreenSize(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	inside := func(p makc.Point) bool { return p.X >= 0 && p.Y >= 0 && p.X < screen.X && p.Y < screen.Y }
-	for _, p := range []makc.Point{origin, start} {
-		if !inside(p) {
-			t.Fatalf("point %+v is outside the primary monitor", p)
-		}
-	}
-	for _, c := range cases {
-		for _, path := range [][]makc.Point{c.before, c.moves, c.after} {
-			for _, p := range path {
-				if !inside(p) {
-					t.Fatalf("%s: point %+v is outside the primary monitor", c.name, p)
-				}
-			}
-		}
-	}
-
-	cursor := gestureCursor{client: client, last: origin}
-	defer func() {
-		if cursor.last == origin {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if cursor.check(ctx) == nil {
-			if err := client.Mouse.MoveTo(ctx, origin.X, origin.Y); err != nil {
-				t.Error(err)
-			}
-		}
-	}()
+	cursor := openGestureCursor(t, ctx, start, cases)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var trials []gestureTrial
 			for i := 0; i < gestureRuns; i++ {
-				trial, err := runGestureTrial(ctx, &cursor, observer, template, start, c)
+				trial, err := runGestureTrial(ctx, cursor, observer, []string{"route=" + template}, "", start, c)
 				if err != nil {
 					t.Fatalf("trial %d: %v", i+1, err)
 				}
@@ -121,13 +81,66 @@ func TestLiveGestureBenchmark(t *testing.T) {
 	}
 }
 
-func gestureTemplate(t *testing.T, points []makc.Point) string {
+func openGestureCursor(t *testing.T, ctx context.Context, start makc.Point, cases []gestureCase) *gestureCursor {
+	t.Helper()
+	client, err := makc.OpenContext(ctx, makc.WithMouseInjection(makc.MouseInjectionSendInput))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	origin, err := client.Mouse.Position(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen, err := client.Mouse.ScreenSize(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := func(p makc.Point) bool { return p.X >= 0 && p.Y >= 0 && p.X < screen.X && p.Y < screen.Y }
+	if !inside(origin) || !inside(start) {
+		t.Fatal("cursor origin and starting point must be inside the primary monitor")
+	}
+	for _, c := range cases {
+		for _, path := range [][]makc.Point{c.before, c.moves, c.after} {
+			for _, p := range path {
+				if !inside(p) {
+					t.Fatalf("%s: point %+v is outside the primary monitor", c.name, p)
+				}
+			}
+		}
+	}
+
+	cursor := &gestureCursor{client: client, last: origin}
+	t.Cleanup(func() {
+		if cursor.last == origin {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if cursor.check(ctx) == nil {
+			if err := client.Mouse.MoveTo(ctx, origin.X, origin.Y); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	return cursor
+}
+
+func gestureTemplate(t *testing.T, points []makc.Point, gaps ...time.Duration) string {
 	t.Helper()
 	doc := struct {
 		Version int           `json:"version"`
 		Steps   []engine.Step `json:"steps"`
 	}{Version: 1}
-	for _, p := range points {
+	for i, p := range points {
+		if i > 0 && i <= len(gaps) && gaps[i-1] != 0 {
+			ms := int(gaps[i-1] / time.Millisecond)
+			doc.Steps = append(doc.Steps, engine.Step{Kind: "pause", DelayMS: &ms})
+		}
 		doc.Steps = append(doc.Steps, engine.Step{Kind: "move", X: &p.X, Y: &p.Y})
 	}
 	data, err := json.Marshal(doc)
@@ -181,7 +194,7 @@ func (c *gestureCursor) send(ctx context.Context, path []makc.Point, gap time.Du
 	return nil
 }
 
-func runGestureTrial(ctx context.Context, cursor *gestureCursor, observer, template string, start makc.Point, c gestureCase) (gestureTrial, error) {
+func runGestureTrial(ctx context.Context, cursor *gestureCursor, observer string, args []string, gate replaygate.Dir, start makc.Point, c gestureCase) (gestureTrial, error) {
 	var trial gestureTrial
 	if err := cursor.check(ctx); err != nil {
 		return trial, err
@@ -194,7 +207,7 @@ func runGestureTrial(ctx context.Context, cursor *gestureCursor, observer, templ
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, observer, "-live", "-announce-ready", "-duration", "1800ms", "route="+template)
+	cmd := exec.CommandContext(ctx, observer, append([]string{"-live", "-announce-ready", "-duration", "1800ms"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -209,11 +222,11 @@ func runGestureTrial(ctx context.Context, cursor *gestureCursor, observer, templ
 		ended   time.Time
 		err     error
 	}
-	ready, done := make(chan struct{}), make(chan result, 1)
+	ready, armed, done := make(chan struct{}), make(chan struct{}), make(chan result, 1)
 	go func() {
 		var r result
 		scanner := bufio.NewScanner(stdout)
-		announced := false
+		announced, active := false, gate == ""
 		for scanner.Scan() {
 			at := time.Now()
 			if !announced && scanner.Text() == patterns.ReadyLine {
@@ -221,8 +234,13 @@ func runGestureTrial(ctx context.Context, cursor *gestureCursor, observer, templ
 				close(ready)
 				continue
 			}
+			if announced && !active && scanner.Text() == patterns.ArmedLine {
+				active = true
+				close(armed)
+				continue
+			}
 			var match patterns.Match
-			if !announced || json.Unmarshal(scanner.Bytes(), &match) != nil || match.Pattern != "route" || len(r.matches) >= 512 {
+			if !announced || !active || json.Unmarshal(scanner.Bytes(), &match) != nil || match.Pattern != "route" || len(r.matches) >= 512 {
 				r.err = errors.New("invalid live observer protocol")
 				cancel()
 				break
@@ -245,13 +263,27 @@ func runGestureTrial(ctx context.Context, cursor *gestureCursor, observer, templ
 			<-done
 		}
 	}()
-	select {
-	case <-ready:
-	case r := <-done:
-		done = nil
-		return trial, errors.Join(errors.New("observer not ready"), r.err)
-	case <-ctx.Done():
-		return trial, ctx.Err()
+	wait := func(signal <-chan struct{}, failure string) error {
+		select {
+		case <-signal:
+			return nil
+		case r := <-done:
+			done = nil
+			return errors.Join(errors.New(failure), r.err)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err := wait(ready, "observer not ready"); err != nil {
+		return trial, err
+	}
+	if gate != "" {
+		if err := gate.Notify(replaygate.Arm); err != nil {
+			return trial, err
+		}
+		if err := wait(armed, "observer not armed"); err != nil {
+			return trial, err
+		}
 	}
 	if err := cursor.check(ctx); err != nil {
 		return trial, err

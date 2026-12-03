@@ -17,6 +17,7 @@ import (
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
 	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
+	"github.com/aiwaki/makc/examples/playground/internal/routeopts"
 )
 
 const (
@@ -55,6 +56,8 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	modelPath := flags.String("model", "", "load a trained gesture model")
 	routePath := flags.String("route-check", "", "check timed screen positions in a gated replay")
 	features := flags.Bool("features", false, "export the training features of labeled strokes from stdin")
+	var route routeopts.Options
+	route.Bind(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -67,6 +70,12 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	}
 	if *routePath != "" && (*gate == "" || *modelPath != "" || len(args) != 0 || *features) {
 		return errors.New("route-check requires a live replay gate and no other matcher")
+	}
+	if *routePath == "" && len(routeopts.ExplicitArgs(flags)) != 0 {
+		return errors.New("route tolerance flags require -route-check")
+	}
+	if err := route.Validate(); err != nil {
+		return err
 	}
 	if *features {
 		if *live || len(args) != 0 || *modelPath != "" {
@@ -87,7 +96,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		var steps []engine.Step
 		steps, err = readScenario(*routePath)
 		if err == nil {
-			matcher, err = compileRoute(steps)
+			matcher, err = compileRoute(steps, route)
 		}
 	} else if *modelPath != "" {
 		if len(args) != 0 {

@@ -7,12 +7,7 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
-)
-
-const (
-	routeRadius = 3.0
-	routeEarly  = 50 * time.Millisecond
-	routeLate   = 250 * time.Millisecond
+	"github.com/aiwaki/makc/examples/playground/internal/routeopts"
 )
 
 type checkpoint struct {
@@ -25,18 +20,19 @@ type checkpoint struct {
 // Only the planned checkpoints and the current progress counters are retained.
 type routeMatcher struct {
 	checkpoints []checkpoint
+	early, late time.Duration
 	start       time.Time
 	first, next int
 	seen        int
 	expired     bool
 }
 
-func compileRoute(steps []engine.Step) (*routeMatcher, error) {
+func compileRoute(steps []engine.Step, opts routeopts.Options) (*routeMatcher, error) {
 	plan, err := cursorPlan(steps)
 	if err != nil {
 		return nil, err
 	}
-	route := &routeMatcher{}
+	route := &routeMatcher{early: opts.Early, late: opts.Late}
 	var delay time.Duration
 	move := 1
 	for _, step := range steps {
@@ -46,7 +42,7 @@ func compileRoute(steps []engine.Step) (*routeMatcher, error) {
 		}
 		p := plan.Path[move]
 		move++
-		c := checkpoint{point: patterns.Point{X: float64(p.X), Y: float64(p.Y)}, delay: delay, radius: routeRadius}
+		c := checkpoint{point: patterns.Point{X: float64(p.X), Y: float64(p.Y)}, delay: delay, radius: opts.Radius}
 		if n := len(route.checkpoints); n != 0 {
 			last := &route.checkpoints[n-1]
 			d := separation(c.point, last.point)
@@ -84,11 +80,11 @@ func (r *routeMatcher) observeAt(now time.Time, p patterns.Point) (patterns.Matc
 	r.seen++
 	c := r.checkpoints[r.next]
 	elapsed := now.Sub(r.start)
-	if elapsed > c.delay+routeLate {
+	if elapsed > c.delay+r.late {
 		r.expired = true
 		return patterns.Match{}, false
 	}
-	if elapsed < c.delay-routeEarly || !(separation(c.point, p) <= c.radius) {
+	if elapsed < c.delay-r.early || !(separation(c.point, p) <= c.radius) {
 		return patterns.Match{}, false
 	}
 	if r.next == 0 {

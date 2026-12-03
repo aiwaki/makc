@@ -57,6 +57,48 @@ func TestObserverArgumentsKeepRouteChecksSeparate(t *testing.T) {
 	}
 }
 
+func TestRouteToleranceFlagsReachTheObserver(t *testing.T) {
+	const scenario = "my route.json"
+	opts, err := parse([]string{"-observe", "-expect", "route",
+		"-route-radius", "5.5", "-route-early", "0", "-route-late", "700ms", scenario})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &assertion{"route", replaygate.Dir("test gate")}
+	want := []string{"-live", "-announce-ready", "-idle", "300ms", "-gate", "test gate", "-route-check", scenario,
+		"-route-early", "0s", "-route-late", "700ms", "-route-radius", "5.5"}
+	if got := observerArgs(opts, gate); !slices.Equal(got, want) {
+		t.Fatalf("observer arguments: got %q, want %q", got, want)
+	}
+	if got := opts.observationSettle(); got != 800*time.Millisecond {
+		t.Fatalf("observer would settle after %s, want 800ms", got)
+	}
+
+	defaults, err := parse([]string{"-observe", "-expect", "route", scenario})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := defaults.observationSettle(); got != finalObservation {
+		t.Fatalf("default settle changed to %s", got)
+	}
+}
+
+func TestRouteToleranceFlagsRejectInvalidSettings(t *testing.T) {
+	for _, args := range [][]string{
+		{"-route-radius", "3"},
+		{"-observe", "-route-late", "700ms"},
+		{"-observe", "-expect", "route", "-model", "model.json", "-route-early", "0"},
+		{"-observe", "-expect", "route", "-route-radius", "NaN"},
+		{"-observe", "-expect", "route", "-route-radius", "51"},
+		{"-observe", "-expect", "route", "-route-early", "-1ms"},
+		{"-observe", "-expect", "route", "-route-late", "3s"},
+	} {
+		if _, err := parse(append(args, "scenario.json")); err == nil {
+			t.Errorf("accepted incompatible or invalid arguments: %q", args)
+		}
+	}
+}
+
 func TestExpectationCountsOnlyAfterArming(t *testing.T) {
 	for _, tt := range []struct {
 		mode string

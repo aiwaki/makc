@@ -186,6 +186,17 @@ relative moves with any needed pauses. `-observe` without `-expect` still
 matches shapes without requiring the same position or scale. Neither mode
 proves which process produced the motion or how an app responded.
 
+To change the tolerances for a fixed route assertion:
+
+```powershell
+.\dist\makc-tools\makc-play.exe -observe -expect route -route-radius 5 -route-early 80ms -route-late 500ms examples/playground/testdata/corner-replay.json
+```
+
+`-route-radius` takes 0 to 50 pixels. `-route-early` and `-route-late` each
+take a duration from 0 to 2s. These flags apply only to `-expect route`
+without a model. Larger tolerances can accept more unrelated motion and do
+not change the replay or its programmed pauses.
+
 `testdata/corner-fast.json` uses the same waypoints without pauses. It
 illustrates why successful replay does not guarantee observation: a polling
 observer may miss short-lived positions. The launcher never inserts pauses.
@@ -246,6 +257,22 @@ matched, with notifications arriving about 0 to 8 ms after the final move
 returned. Neither negative case matched in five trials, and all five fast
 trials reached the endpoint without a match. These results describe that
 run, not an accuracy guarantee or a minimum delay for other machines.
+
+For fixed screen waypoints and timing, run the other test in the same
+executable:
+
+```powershell
+$env:MAKC_LIVE_ROUTE_BENCH = '1'
+$env:MAKC_LIVE_OBSERVER = (Resolve-Path dist/live-gesture-pattern-check.exe).Path
+.\dist\live-gesture-bench.test.exe '-test.run=^TestLiveRouteToleranceBenchmark$' -test.v
+Remove-Item Env:MAKC_LIVE_ROUTE_BENCH,Env:MAKC_LIVE_OBSERVER
+```
+
+This checks the radius and both time tolerances against deliberate offsets.
+It then compares pauses of 0, 8, 16, 32, and 80 ms at the corner with default
+and wider time windows. The test takes about three minutes. The
+[release notes](RELEASE_NOTES.md#v011-tune-fixed-route-assertions) include a
+sample run.
 
 ### Train a gesture model
 
