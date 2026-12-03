@@ -21,7 +21,7 @@ type PreviewEvent struct {
 }
 
 func PreparePreview(steps []Step) ([]PreviewEvent, error) {
-	sequence, inspection, err := compile(steps)
+	sequence, inspection, err := Compile(steps)
 	if err != nil {
 		return nil, err
 	}

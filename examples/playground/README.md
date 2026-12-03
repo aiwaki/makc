@@ -51,6 +51,36 @@ macOS key codes. No system cursor movement, background or global input,
 Accessibility permission, or browser-to-desktop service is used. Simulation
 fault settings stay in the browser demo.
 
+## Run on your own desktop
+
+`makc-run` is a separate native command for Windows, macOS, and Linux. It
+has no browser integration or background listener. Build it on the target
+machine and pass an exported file from an interactive terminal:
+
+```sh
+go build -o makc-run ./examples/playground/cmd/makc-run
+./makc-run /path/to/makc-scenario.json
+```
+
+In PowerShell, build with `-o makc-run.exe` and launch
+`.\makc-run.exe C:\path\to\makc-scenario.json`.
+
+The command shows all steps, including quoted text, before accepting
+`RUN`. After the backend is ready, you have three seconds to focus the
+intended app. Events go to the desktop under normal OS routing, not to a
+specific window. Interrupt from the terminal with Ctrl+C. The command
+does not open a backend without confirmation, rejects unmatched presses
+and releases, and ignores browser simulation faults. On failure it
+reports the failed step and any separate cleanup error.
+
+- **Windows:** documented Win32 SendInput, with normal UIPI restrictions.
+- **macOS:** CoreGraphics, subject to the OS Accessibility permission.
+- **Linux:** requires a desktop with the XDG Remote Desktop Portal and
+  approval of pointer and keyboard control. Absolute moves require selecting
+  a monitor and use its logical coordinates. Text steps are not supported;
+  the command rejects them before opening the portal. There is no fallback
+  if a session does not provide the portal.
+
 ## Verification
 
 ```sh

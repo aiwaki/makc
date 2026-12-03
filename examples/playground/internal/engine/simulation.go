@@ -44,7 +44,7 @@ type Trace struct {
 }
 
 func Simulate(ctx context.Context, steps []Step, fault Fault) (Trace, error) {
-	seq, inspection, err := compile(steps)
+	seq, inspection, err := Compile(steps)
 	if err != nil {
 		return Trace{}, err
 	}

@@ -62,11 +62,12 @@ type Inspection struct {
 }
 
 func Inspect(steps []Step) (Inspection, error) {
-	_, inspection, err := compile(steps)
+	_, inspection, err := Compile(steps)
 	return inspection, err
 }
 
-func compile(steps []Step) (makc.InputSequence, Inspection, error) {
+// Compile validates the scenario and freezes the sequence used by the planner.
+func Compile(steps []Step) (makc.InputSequence, Inspection, error) {
 	if len(steps) > MaxSteps {
 		return makc.InputSequence{}, Inspection{}, &Problem{-1, fmt.Sprintf("A scenario can have at most %d steps.", MaxSteps)}
 	}
