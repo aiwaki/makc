@@ -77,3 +77,44 @@ func TestModelRejectsOverflowAndMalformedWeights(t *testing.T) {
 		t.Fatal("accepted malformed weights")
 	}
 }
+
+func TestTurnModelUsesSignedTurnChannel(t *testing.T) {
+	firstTurn := featureCount + 2*(sampleCount-1)
+	firstDot := firstTurn + sampleCount - 2
+	var coordinates [featureCount]float64
+	for i := 0; i < sampleCount; i++ {
+		coordinates[2*i] = float64(min(i, 11)) / 12
+		coordinates[2*i+1] = float64(max(i-11, 0)) / 12
+	}
+	features := turnFeatures(coordinates)
+	if len(features) != 220 || features[firstTurn+10] != 1 || features[firstDot+10] != 0 ||
+		features[firstTurn+9] != 0 || features[firstDot+9] != 1 {
+		t.Fatal("corner did not produce the expected signed turn and dot product")
+	}
+
+	w := make([]float64, turnFeatureCount)
+	w[firstTurn+10] = 1
+	model := &Model{
+		Format: turnModelFormat, Labels: []string{"right-turn", "other", "third"},
+		HiddenWeights: [][]float64{w}, HiddenBias: []float64{0},
+		OutputWeights: [][]float64{{12}, {0}, {0}}, OutputBias: []float64{0, 3, 0},
+		Threshold: 0.9, Margin: 0.1,
+	}
+	raw, err := json.Marshal(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := ReadModel(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, score, ok := loaded.classify(coordinates); !ok || name != "right-turn" || score < 0.99 {
+		t.Fatalf("unexpected result: %v, %v, %v", name, score, ok)
+	}
+	for i := 0; i < sampleCount; i++ {
+		coordinates[2*i+1] *= -1
+	}
+	if name, _, ok := loaded.classify(coordinates); ok || name != "other" {
+		t.Fatalf("reflected turn should be rejected, got %q", name)
+	}
+}

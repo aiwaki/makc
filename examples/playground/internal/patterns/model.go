@@ -9,10 +9,12 @@ import (
 )
 
 const (
-	modelFormat   = "makc-gesture-mlp-v1"
-	maxHidden     = 64
-	maxLabels     = 17
-	maxModelBytes = 256 * 1024
+	modelFormat      = "makc-gesture-mlp-v1"
+	turnModelFormat  = "makc-gesture-mlp-turns-v1"
+	turnFeatureCount = featureCount + (4*(sampleCount-1) - 2) + (4*(sampleCount-3) - 2)
+	maxHidden        = 64
+	maxLabels        = 17
+	maxModelBytes    = 512 * 1024
 )
 
 // Model contains only finite numerical weights for a single hidden ReLU layer.
@@ -33,7 +35,7 @@ func ReadModel(input io.Reader) (*Model, error) {
 		return nil, err
 	}
 	if len(data) > maxModelBytes {
-		return nil, fmt.Errorf("model exceeds 256 KiB")
+		return nil, fmt.Errorf("model exceeds 512 KiB")
 	}
 	var model Model
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -51,7 +53,15 @@ func ReadModel(input io.Reader) (*Model, error) {
 }
 
 func (m *Model) validate() error {
-	if m.Format != modelFormat || len(m.Labels) < 3 || len(m.Labels) > maxLabels ||
+	width := featureCount
+	switch m.Format {
+	case modelFormat:
+	case turnModelFormat:
+		width = turnFeatureCount
+	default:
+		return fmt.Errorf("unsupported model format %q", m.Format)
+	}
+	if len(m.Labels) < 3 || len(m.Labels) > maxLabels ||
 		len(m.HiddenBias) == 0 || len(m.HiddenBias) > maxHidden ||
 		m.Threshold < 0 || m.Threshold > 1 || m.Margin <= 0 || m.Margin > 1 {
 		return fmt.Errorf("invalid model format, dimensions, or rejection settings")
@@ -66,7 +76,7 @@ func (m *Model) validate() error {
 	if !seen["other"] {
 		return fmt.Errorf("model must include an other class")
 	}
-	if !validLayer(m.HiddenWeights, m.HiddenBias, featureCount, len(m.HiddenBias)) ||
+	if !validLayer(m.HiddenWeights, m.HiddenBias, width, len(m.HiddenBias)) ||
 		!validLayer(m.OutputWeights, m.OutputBias, len(m.HiddenBias), len(m.Labels)) {
 		return fmt.Errorf("invalid model weights or bias dimensions")
 	}
@@ -91,9 +101,15 @@ func validLayer(weights [][]float64, bias []float64, input, output int) bool {
 }
 
 func (m *Model) classify(features [featureCount]float64) (name string, score float64, ok bool) {
+	input := features[:]
+	var expanded [turnFeatureCount]float64
+	if m.Format == turnModelFormat {
+		expanded = turnFeatures(features)
+		input = expanded[:]
+	}
 	var hidden [maxHidden]float64
 	for i, row := range m.HiddenWeights {
-		hidden[i] = max(0, dot(row, features[:], m.HiddenBias[i]))
+		hidden[i] = max(0, dot(row, input, m.HiddenBias[i]))
 	}
 	var logits [maxLabels]float64
 	best, second := math.Inf(-1), math.Inf(-1)
@@ -114,6 +130,34 @@ func (m *Model) classify(features [featureCount]float64) (name string, score flo
 	score = 1 / sum
 	return m.Labels[index], score, m.Labels[index] != "other" &&
 		score >= m.Threshold && score-math.Exp(second-best)/sum >= m.Margin
+}
+
+// turnFeatures must keep the same channel order as temporal_channels in the
+// trainer. It uses only coordinates from the completed stroke.
+func turnFeatures(p [featureCount]float64) (features [turnFeatureCount]float64) {
+	at := copy(features[:], p[:])
+	for _, step := range []int{1, 3} {
+		var scratch [sampleCount - 1]Point
+		tangents := scratch[:sampleCount-step]
+		for i := range tangents {
+			dx, dy := p[2*(i+step)]-p[2*i], p[2*(i+step)+1]-p[2*i+1]
+			length := max(math.Hypot(dx, dy), 1e-8)
+			tangents[i] = Point{dx / length, dy / length}
+			features[at], features[at+1] = tangents[i].X, tangents[i].Y
+			at += 2
+		}
+		for i, b := range tangents[1:] {
+			a := tangents[i]
+			features[at] = a.X*b.Y - a.Y*b.X
+			at++
+		}
+		for i, b := range tangents[1:] {
+			a := tangents[i]
+			features[at] = a.X*b.X + a.Y*b.Y
+			at++
+		}
+	}
+	return features
 }
 
 func dot(weights, input []float64, bias float64) float64 {

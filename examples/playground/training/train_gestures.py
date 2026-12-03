@@ -10,6 +10,7 @@ import sys
 import numpy as np
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.neural_network import MLPClassifier
+from sklearn.preprocessing import StandardScaler
 from sklearn.utils.class_weight import compute_sample_weight
 
 
@@ -49,6 +50,41 @@ def split_groups(x, y, groups):
         if set(y[indices]) != classes:
             raise ValueError("each split needs every class; collect each gesture in more independent groups")
     return train, calibration, test
+
+
+def temporal_channels(x):
+    p = x.reshape(-1, 24, 2)
+    channels = [x]
+    for step in (1, 3):
+        diff = p[:, step:] - p[:, :-step]
+        tangent = diff / np.maximum(np.linalg.norm(diff, axis=2, keepdims=True), 1e-8)
+        a, b = tangent[:, :-1], tangent[:, 1:]
+        turn = a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+        channels.extend([tangent.reshape(len(x), -1), turn, np.sum(a * b, axis=2)])
+    return np.concatenate(channels, axis=1)
+
+
+def fit_mlp(x, y):
+    model = MLPClassifier(hidden_layer_sizes=(32,), solver="lbfgs", max_iter=500, random_state=41)
+    return model.fit(x, y, sample_weight=compute_sample_weight("balanced", y))
+
+
+def model_data(model, threshold, scaler=None):
+    w, b = model.coefs_[0], model.intercepts_[0]
+    if scaler is not None:
+        # Fold the training-only normalization into the first affine layer.
+        w = w / scaler.scale_[:, None]
+        b = b - scaler.mean_ @ w
+    return {
+        "format": "makc-gesture-mlp-v1" if scaler is None else "makc-gesture-mlp-turns-v1",
+        "labels": model.classes_.tolist(),
+        "hiddenWeights": w.T.tolist(),
+        "hiddenBias": b.tolist(),
+        "outputWeights": model.coefs_[1].T.tolist(),
+        "outputBias": model.intercepts_[1].tolist(),
+        "threshold": threshold,
+        "margin": MARGIN,
+    }
 
 
 def model_scores(model, x):
@@ -115,33 +151,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--false-accept", type=float, default=0.05)
+    parser.add_argument("--representation", choices=("coordinates", "turns"), default="coordinates")
     args = parser.parse_args()
     if not 0 <= args.false_accept < 1:
         parser.error("false-accept must be in [0, 1)")
     try:
         x, y, groups = read_features(sys.stdin)
         train, calibration, test = split_groups(x, y, groups)
-        model = MLPClassifier(hidden_layer_sizes=(32,), solver="lbfgs", max_iter=500, random_state=41)
-        model.fit(x[train], y[train], sample_weight=compute_sample_weight("balanced", y[train]))
-        threshold = calibrate(y[calibration], model_scores(model, x[calibration]), args.false_accept)
+        z, scaler = x, None
+        if args.representation == "turns":
+            z = temporal_channels(x)
+            scaler = StandardScaler().fit(z[train])
+            z = scaler.transform(z)
+        model = fit_mlp(z[train], y[train])
+        threshold = calibrate(y[calibration], model_scores(model, z[calibration]), args.false_accept)
         baseline = calibrate(
             y[calibration], template_scores(x[train], y[train], x[calibration]), args.false_accept
         )
     except (ValueError, KeyError) as error:
         parser.exit(1, f"train_gestures: {error}\n")
 
-    model_data = {
-        "format": "makc-gesture-mlp-v1",
-        "labels": model.classes_.tolist(),
-        "hiddenWeights": model.coefs_[0].T.tolist(),
-        "hiddenBias": model.intercepts_[0].tolist(),
-        "outputWeights": model.coefs_[1].T.tolist(),
-        "outputBias": model.intercepts_[1].tolist(),
-        "threshold": threshold,
-        "margin": MARGIN,
-    }
-    args.out.write_text(json.dumps(model_data, separators=(",", ":")) + "\n", encoding="utf-8")
+    args.out.write_text(json.dumps(model_data(model, threshold, scaler), separators=(",", ":")) + "\n", encoding="utf-8")
     print(json.dumps({
+        "representation": args.representation,
         "groups": {
             "train": len(set(groups[train])),
             "calibration": len(set(groups[calibration])),
@@ -149,7 +181,7 @@ def main():
         },
         "calibrationFalseAcceptBudget": args.false_accept,
         "test": {
-            "model": evaluate(y[test], model_scores(model, x[test]), threshold),
+            "model": evaluate(y[test], model_scores(model, z[test]), threshold),
             "geometry": evaluate(y[test], template_scores(x[train], y[train], x[test]), baseline),
         },
     }, indent=2))

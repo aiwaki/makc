@@ -175,6 +175,27 @@ Both falsely accepted 2/1260 `other` strokes. These are dataset results,
 not measurements of continuous desktop input. The geometric mode remains
 the default.
 
+For a learned representation that also uses local direction and signed
+turns, add `--representation turns` to `train_gestures.py` and give its
+output to the same `-model` option. This still reads only coordinates at
+runtime. It does not encode or alter gestures.
+
+To compare representations, replace the trainer at the end of the feature
+pipeline with:
+
+```sh
+uv run --no-project --with scikit-learn==1.8.0 python \
+  examples/playground/training/benchmark_representations.py
+```
+
+In the 10-participant leave-one-group-out comparison, training and
+calibration excluded the test participant on every fold. At the same
+calibration false-accept budget, coordinates alone recognized 567/600
+target strokes, coordinates plus turns recognized 576/600, and geometric
+templates recognized 569/600. False accepts among 4200 other strokes were
+17, 10, and 110 respectively. These are aggregate results from complete
+strokes and do not guarantee the same rates on an unsegmented cursor stream.
+
 ## Verification
 
 ```sh
