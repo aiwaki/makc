@@ -16,7 +16,32 @@ type linuxX11Display struct {
 	root    uintptr
 }
 
-func newLinuxX11Display() (*linuxX11Display, error) {
+// Some libX11 builds require callers to serialize all Xlib calls, even
+// across distinct Display connections, unless XInitThreads ran first.
+var linuxX11Access = make(chan struct{}, 1)
+
+func lockLinuxX11(ctx context.Context) error {
+	ctx = contextOrBackground(ctx)
+	select {
+	case linuxX11Access <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			unlockLinuxX11()
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func unlockLinuxX11() { <-linuxX11Access }
+
+func newLinuxX11Display(ctx context.Context) (*linuxX11Display, error) {
+	if err := lockLinuxX11(ctx); err != nil {
+		return nil, err
+	}
+	defer unlockLinuxX11()
+
 	api, err := newLinuxX11API()
 	if err != nil {
 		return nil, err
@@ -45,6 +70,9 @@ func (x *linuxX11Display) Close() error {
 	if x == nil {
 		return nil
 	}
+	linuxX11Access <- struct{}{}
+	defer unlockLinuxX11()
+
 	if x.display != 0 {
 		x.api.xCloseDisplay(x.display)
 		x.display = 0
@@ -53,9 +81,11 @@ func (x *linuxX11Display) Close() error {
 }
 
 func (x *linuxX11Display) screenSize(ctx context.Context) (Point, error) {
-	if err := checkContext(ctx); err != nil {
+	if err := lockLinuxX11(ctx); err != nil {
 		return Point{}, err
 	}
+	defer unlockLinuxX11()
+
 	return Point{
 		X: int(x.api.xDisplayWidth(x.display, x.screen)),
 		Y: int(x.api.xDisplayHeight(x.display, x.screen)),
@@ -63,9 +93,11 @@ func (x *linuxX11Display) screenSize(ctx context.Context) (Point, error) {
 }
 
 func (x *linuxX11Display) cursorPos(ctx context.Context) (Point, error) {
-	if err := checkContext(ctx); err != nil {
+	if err := lockLinuxX11(ctx); err != nil {
 		return Point{}, err
 	}
+	defer unlockLinuxX11()
+
 	var rootReturn uintptr
 	var childReturn uintptr
 	var rootX int32
@@ -80,9 +112,11 @@ func (x *linuxX11Display) cursorPos(ctx context.Context) (Point, error) {
 }
 
 func (x *linuxX11Display) movePointer(ctx context.Context, point Point) error {
-	if err := checkContext(ctx); err != nil {
+	if err := lockLinuxX11(ctx); err != nil {
 		return err
 	}
+	defer unlockLinuxX11()
+
 	if ok := x.api.xWarpPointer(x.display, 0, x.root, 0, 0, 0, 0, int32(point.X), int32(point.Y)); ok == 0 {
 		return fmt.Errorf("makc: XWarpPointer failed")
 	}

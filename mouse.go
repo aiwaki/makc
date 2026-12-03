@@ -25,6 +25,8 @@ func (m *Mouse) Position(ctx context.Context) (Point, error) {
 		return Point{}, err
 	}
 	defer release()
+	ctx, stop := m.client.operationContext(ctx)
+	defer stop()
 	return m.client.backend.CursorPos(ctx)
 }
 
@@ -36,6 +38,8 @@ func (m *Mouse) ScreenSize(ctx context.Context) (Point, error) {
 		return Point{}, err
 	}
 	defer release()
+	ctx, stop := m.client.operationContext(ctx)
+	defer stop()
 	return m.client.backend.ScreenSize(ctx)
 }
 
@@ -130,8 +134,12 @@ func (m *Mouse) Inject(ctx context.Context, events ...MouseEvent) error {
 		return ErrClosed
 	}
 	return m.client.withInput(ctx, func(ctx context.Context) error {
-		return sendBatches(ctx, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
+		return m.inject(ctx, events)
 	})
+}
+
+func (m *Mouse) inject(ctx context.Context, events []MouseEvent) error {
+	return sendBatches(ctx, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
 }
 
 func (m *Mouse) runPaired(ctx context.Context, events ...MouseEvent) error {
@@ -143,43 +151,58 @@ func (m *Mouse) runPaired(ctx context.Context, events ...MouseEvent) error {
 
 // MoveToProfile moves to a point using a deterministic movement profile.
 func (m *Mouse) MoveToProfile(ctx context.Context, to Point, profile MovementProfile) error {
-	from, err := m.Position(ctx)
-	if err != nil {
-		return err
-	}
-	return m.Inject(ctx, profile.Events(from, to)...)
+	return m.withInputPosition(ctx, func(ctx context.Context, from Point) error {
+		return m.inject(ctx, profile.Events(from, to))
+	})
 }
 
 // Drag presses a button at the current cursor position, follows a deterministic
 // path to the target point, and releases the button.
 func (m *Mouse) Drag(ctx context.Context, button MouseButton, to Point, profile MovementProfile) error {
-	from, err := m.Position(ctx)
-	if err != nil {
-		return err
-	}
-	return m.DragFrom(ctx, button, from, to, profile)
+	return m.dragFromPosition(ctx, button, profile, func(Point) Point { return to })
 }
 
 // DragFrom moves to the start point, presses a button, follows a deterministic
 // path to the end point, and releases the button.
 func (m *Mouse) DragFrom(ctx context.Context, button MouseButton, from, to Point, profile MovementProfile) error {
+	return m.runPaired(ctx, dragEvents(button, from, to, profile)...)
+}
+
+func dragEvents(button MouseButton, from, to Point, profile MovementProfile) []MouseEvent {
 	events := []MouseEvent{
 		MouseMoveEvent(Abs(from.X, from.Y)),
 		MouseButtonEvent(button, Down),
 	}
 	events = append(events, profile.Events(from, to)...)
-	events = append(events, MouseButtonEvent(button, Up))
-	return m.runPaired(ctx, events...)
+	return append(events, MouseButtonEvent(button, Up))
 }
 
 // DragBy drags by a relative delta from the current cursor position.
 func (m *Mouse) DragBy(ctx context.Context, button MouseButton, dx, dy int, profile MovementProfile) error {
-	from, err := m.Position(ctx)
-	if err != nil {
-		return err
+	return m.dragFromPosition(ctx, button, profile, func(from Point) Point {
+		return Point{X: from.X + dx, Y: from.Y + dy}
+	})
+}
+
+func (m *Mouse) dragFromPosition(ctx context.Context, button MouseButton, profile MovementProfile, target func(Point) Point) error {
+	return m.withInputPosition(ctx, func(ctx context.Context, from Point) error {
+		events := dragEvents(button, from, target(from), profile)
+		return m.client.runInput(ctx, []InputStep{{Kind: InputStepMouse, Mouse: events}})
+	})
+}
+
+// Read the starting position after earlier input operations have finished.
+func (m *Mouse) withInputPosition(ctx context.Context, run func(context.Context, Point) error) error {
+	if m == nil {
+		return ErrClosed
 	}
-	to := Point{X: from.X + dx, Y: from.Y + dy}
-	return m.DragFrom(ctx, button, from, to, profile)
+	return m.client.withInput(ctx, func(ctx context.Context) error {
+		from, err := m.client.backend.CursorPos(ctx)
+		if err != nil {
+			return err
+		}
+		return run(ctx, from)
+	})
 }
 
 func (m *Mouse) acquireBackend(ctx context.Context) (func(), error) {

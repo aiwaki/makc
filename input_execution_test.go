@@ -45,6 +45,124 @@ func managedTestClient(b systemBackend) *Client {
 	return c
 }
 
+type positionTestBackend struct {
+	managedTestBackend
+	position func(context.Context) (Point, error)
+	size     func(context.Context) (Point, error)
+}
+
+func (b *positionTestBackend) CursorPos(ctx context.Context) (Point, error) {
+	return b.position(ctx)
+}
+
+func (b *positionTestBackend) ScreenSize(ctx context.Context) (Point, error) {
+	return b.size(ctx)
+}
+
+func TestCloseCancelsPendingMouseQueries(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		query func(*Mouse, context.Context) (Point, error)
+	}{
+		{"Position", (*Mouse).Position},
+		{"ScreenSize", (*Mouse).ScreenSize},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			started, stopped, abort := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			defer close(abort)
+			read := func(ctx context.Context) (Point, error) {
+				close(started)
+				defer close(stopped)
+				select {
+				case <-ctx.Done():
+					return Point{}, ctx.Err()
+				case <-abort:
+					return Point{}, errors.New("test stopped a blocked query")
+				}
+			}
+			b := &positionTestBackend{position: read, size: read}
+			b.close = func() error {
+				select {
+				case <-stopped:
+					return nil
+				default:
+					return errors.New("backend closed before the query returned")
+				}
+			}
+			c := managedTestClient(b)
+			result := make(chan error, 1)
+			go func() {
+				_, err := tt.query(c.Mouse, context.Background())
+				result <- err
+			}()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("mouse query did not start")
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- c.Close() }()
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Close did not cancel the pending query")
+			}
+			if err := <-result; !errors.Is(err, context.Canceled) {
+				t.Fatalf("mouse query returned %v, want context.Canceled", err)
+			}
+		})
+	}
+}
+
+func TestMouseGesturesReadPositionInsideInputOperation(t *testing.T) {
+	want := Point{X: 100, Y: 200}
+	profile := LinearMovement(2, 0)
+	for _, tt := range []struct {
+		name string
+		run  func(*Mouse, context.Context) error
+	}{
+		{"MoveToProfile", func(m *Mouse, ctx context.Context) error {
+			return m.MoveToProfile(ctx, want, profile)
+		}},
+		{"Drag", func(m *Mouse, ctx context.Context) error {
+			return m.Drag(ctx, ButtonLeft, want, profile)
+		}},
+		{"DragBy", func(m *Mouse, ctx context.Context) error {
+			return m.DragBy(ctx, ButtonLeft, 10, 20, profile)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var end Point
+			b := &positionTestBackend{}
+			c := managedTestClient(b)
+			c.initLife()
+			b.position = func(context.Context) (Point, error) {
+				if len(c.input) != 1 {
+					return Point{}, errors.New("position read before reserving the input queue")
+				}
+				return Point{X: 90, Y: 180}, nil
+			}
+			b.mouse = func(_ context.Context, events []MouseEvent) error {
+				for _, event := range events {
+					if event.Kind == MouseEventMove {
+						end = Point{X: event.Move.X, Y: event.Move.Y}
+					}
+				}
+				return nil
+			}
+			if err := tt.run(c.Mouse, context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if end != want {
+				t.Fatalf("gesture ended at %+v, want %+v", end, want)
+			}
+		})
+	}
+}
+
 func TestRunReleasesPairedHoldsAcrossSteps(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
