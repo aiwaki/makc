@@ -108,6 +108,73 @@ observed and attributed all 16 movements, and all 16 retained the
 injected flag. This observation is specific to the tested path; it does
 not change the library's default tags.
 
+## Recognize cursor gestures
+
+`pattern-check` compares a live stream of coordinates with named
+templates. Each template is a Playground scenario with an absolute
+anchor and at least two subsequent moves. Pauses are allowed but do not
+affect the template shape. On Windows, build and run it independently of
+the application moving the pointer:
+
+```powershell
+go build -o pattern-check.exe ./examples/playground/cmd/pattern-check
+.\pattern-check.exe -live corner=examples/playground/testdata/corner.json
+```
+
+In this example, move the cursor right and then down. The Windows reader
+only polls the local cursor coordinates; it can miss points between
+samples. It closes the current stroke after 300 ms at rest. Use Ctrl+C
+to stop, or use `-duration 10s` for a bounded run.
+
+On any platform, the same matcher reads one JSON point per line on stdin:
+
+```sh
+printf '%s\n' '{"x":40,"y":20}' '{"x":120,"y":20}' '{"x":120,"y":80}' | \
+  go run ./examples/playground/cmd/pattern-check corner=examples/playground/testdata/corner.json
+```
+
+Matches are emitted immediately as JSON lines with one-based point ranges
+and a normalized distance (lower is closer). Translation and uniform
+scale do not matter; rotation and drawing order do. The threshold is
+adjustable with `-distance`. Ambiguous matches are left unclassified.
+There is a bounded in-memory window (`-window`, 48 points by default),
+no saved input history, and no modification of the cursor path. A match
+describes the shape, not who produced it. Keyboard recognition is not
+inferred from pointer coordinates.
+
+### Train a gesture model
+
+The optional model mode evaluates completed strokes rather than matching
+prefixes. It uses a short idle gap (or EOF on stdin) as the stroke boundary.
+It rejects the `other` class, low scores, close calls, and strokes larger
+than its window. It does not collect training data or keep a runtime history.
+
+Training is separate from the Go recognizer. Use labeled NDJSON strokes
+with `session`, `label`, and `points` (an array of x/y objects). Include
+two or more gesture classes and ordinary movements labeled `other`.
+Group examples that share a person or collection session under the same
+ID so they do not leak across train, calibration, and test splits.
+
+For a reproducible example, download the XML logs from the University of
+Washington's [$1 Recognizer](https://depts.washington.edu/acelab/proj/dollar/index.html).
+The importer discards timestamps and imports only coordinates, labels, and
+participant groups. With `uv` installed:
+
+```sh
+python3 examples/playground/training/import_dollar.py /path/to/xml.zip \
+  | go run ./examples/playground/cmd/pattern-check -features \
+  | uv run --no-project --with scikit-learn==1.8.0 python \
+      examples/playground/training/train_gestures.py --out model.json
+go run ./examples/playground/cmd/pattern-check -model model.json
+```
+
+The native recognizer loads numerical weights only and does not need
+Python. On the example's held-out complete strokes, the model recognized
+163/180 `check` or `caret` strokes versus 171/180 for geometric templates.
+Both falsely accepted 2/1260 `other` strokes. These are dataset results,
+not measurements of continuous desktop input. The geometric mode remains
+the default.
+
 ## Verification
 
 ```sh
