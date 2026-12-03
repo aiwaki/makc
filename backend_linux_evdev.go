@@ -41,12 +41,14 @@ type linuxEvdevDevice struct {
 	desync bool
 }
 
-// evdevKeyState answers a key/button state query using a cached set of
-// evdev fds. The cache is opened lazily on first call and reused; on a
-// per-device disconnect (ENODEV / ENXIO) the entry is dropped from the
-// cache and not retried until backend re-init. Listener paths still open
-// their own short-lived fd set — the cache here is exclusively for the
-// state-poll path.
+const linuxEvdevRefreshInterval = time.Second
+
+type linuxEvdevStateCache struct {
+	devices   []*linuxEvdevDevice
+	refreshAt time.Time
+	openErr   error
+}
+
 func (b *linuxBackend) evdevKeyState(ctx context.Context, code uint16) (State, error) {
 	if err := checkContext(ctx); err != nil {
 		return Up, err
@@ -54,27 +56,35 @@ func (b *linuxBackend) evdevKeyState(ctx context.Context, code uint16) (State, e
 
 	b.stateMu.Lock()
 	defer b.stateMu.Unlock()
+	return b.stateCache.keyState(ctx, code, time.Now(), openLinuxEvdevDevices, linuxEvdevKeyDown)
+}
 
-	if !b.stateLoaded {
-		devices, err := openLinuxEvdevDevices(ListenAll)
-		if err != nil {
-			return Up, err
-		}
-		b.stateDevices = devices
-		b.stateLoaded = true
+// Periodic refresh detects newly plugged devices even when the previous
+// ones are still present, without reopening descriptors on every poll.
+func (c *linuxEvdevStateCache) keyState(ctx context.Context, code uint16, now time.Time,
+	open func(ListenMask) ([]*linuxEvdevDevice, error), read func(int, uint16) (bool, error)) (State, error) {
+	if err := checkContext(ctx); err != nil {
+		return Up, err
 	}
-
-	for i := 0; i < len(b.stateDevices); {
+	if !now.Before(c.refreshAt) {
+		closeLinuxEvdevDevices(c.devices)
+		c.devices, c.openErr = open(ListenAll)
+		c.refreshAt = now.Add(linuxEvdevRefreshInterval)
+	}
+	if c.openErr != nil {
+		return Up, c.openErr
+	}
+	for i := 0; i < len(c.devices); {
 		if err := checkContext(ctx); err != nil {
 			return Up, err
 		}
-		device := b.stateDevices[i]
-		down, err := linuxEvdevKeyDown(device.fd, code)
+		device := c.devices[i]
+		down, err := read(device.fd, code)
 		if err != nil {
 			if errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENXIO) {
 				_ = unix.Close(device.fd)
 				device.fd = -1
-				b.stateDevices = append(b.stateDevices[:i], b.stateDevices[i+1:]...)
+				c.devices = append(c.devices[:i], c.devices[i+1:]...)
 				continue
 			}
 			return Up, fmt.Errorf("makc: EVIOCGKEY(%s): %w", device.path, err)
@@ -83,6 +93,9 @@ func (b *linuxBackend) evdevKeyState(ctx context.Context, code uint16) (State, e
 			return Down, nil
 		}
 		i++
+	}
+	if len(c.devices) == 0 {
+		return Up, unsupported("no accessible linux evdev devices for state queries")
 	}
 	return Up, nil
 }

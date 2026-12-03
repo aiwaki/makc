@@ -9,6 +9,17 @@ import (
 	"github.com/aiwaki/makc"
 )
 
+func TestParseMovementProfileRejectsOutOfRangeSteps(t *testing.T) {
+	for _, steps := range []int{0, makc.MaxMovementSteps + 1} {
+		if _, err := parseMovementProfile("linear", steps, 0, 0, 0); err == nil {
+			t.Errorf("parseMovementProfile accepted %d steps", steps)
+		}
+	}
+	if _, err := parseMovementProfile("linear", makc.MaxMovementSteps, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrintCapabilitiesUsesConfiguredSupport(t *testing.T) {
 	var out bytes.Buffer
 	printCapabilities(&out, makc.Capabilities{

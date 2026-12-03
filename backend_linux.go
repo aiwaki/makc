@@ -50,9 +50,8 @@ type linuxBackend struct {
 	// and MouseButtonState. Without the cache, every state query was
 	// glob+open+ioctl+close across every /dev/input/event* — easily
 	// 100+ syscalls per call, fatal for any polling workload.
-	stateMu      sync.Mutex
-	stateDevices []*linuxEvdevDevice
-	stateLoaded  bool
+	stateMu    sync.Mutex
+	stateCache linuxEvdevStateCache
 }
 
 func newSystemBackend(ctx context.Context, cfg config) (systemBackend, error) {
@@ -134,9 +133,8 @@ func (b *linuxBackend) Close() error {
 		return nil
 	}
 	b.stateMu.Lock()
-	closeLinuxEvdevDevices(b.stateDevices)
-	b.stateDevices = nil
-	b.stateLoaded = false
+	closeLinuxEvdevDevices(b.stateCache.devices)
+	b.stateCache = linuxEvdevStateCache{}
 	b.stateMu.Unlock()
 	var deviceErr, portalErr error
 	if b.device != nil {
@@ -294,9 +292,11 @@ func (b *linuxBackend) injectMouseUInput(ctx context.Context, events []MouseEven
 
 func (b *linuxBackend) injectMousePortal(ctx context.Context, events []MouseEvent) (err error) {
 	var confirmed int
-	defer func() { err = batchProgress(confirmed, err) }()
+	state := Up
+	defer func() { err = portalBatchProgress(confirmed, state, err) }()
 	for i, event := range events {
 		confirmed = i
+		state = Up
 		if err := checkContext(ctx); err != nil {
 			return err
 		}
@@ -315,6 +315,7 @@ func (b *linuxBackend) injectMousePortal(ctx context.Context, events []MouseEven
 			if !event.State.valid() {
 				return errors.New("makc: mouse button state is unknown")
 			}
+			state = event.State
 			if err := b.portal.pointerButton(ctx, event.Button, event.State); err != nil {
 				return err
 			}
@@ -396,9 +397,11 @@ func (b *linuxBackend) injectKeyboardUInput(ctx context.Context, events []Keyboa
 
 func (b *linuxBackend) injectKeyboardPortal(ctx context.Context, events []KeyboardEvent) (err error) {
 	var confirmed int
-	defer func() { err = batchProgress(confirmed, err) }()
+	state := Up
+	defer func() { err = portalBatchProgress(confirmed, state, err) }()
 	for i, event := range events {
 		confirmed = i
+		state = event.State
 		if err := checkContext(ctx); err != nil {
 			return err
 		}
@@ -568,9 +571,12 @@ func (d *uinputDevice) setup(ctx context.Context) error {
 			return fmt.Errorf("makc: UI_SET_RELBIT(%d): %w", rel, err)
 		}
 	}
-	for _, key := range linuxSupportedKeys() {
-		if err := linuxIoctl(d.fd, uiSetKeyBit, uintptr(key)); err != nil {
-			return fmt.Errorf("makc: UI_SET_KEYBIT(%d): %w", key, err)
+	for code, enabled := range linuxUInputKeys {
+		if !enabled {
+			continue
+		}
+		if err := linuxIoctl(d.fd, uiSetKeyBit, uintptr(code)); err != nil {
+			return fmt.Errorf("makc: UI_SET_KEYBIT(%d): %w", code, err)
 		}
 	}
 
@@ -643,24 +649,19 @@ func waitUInputReady(ctx context.Context, fd int, deadline time.Duration) error 
 	}
 }
 
-func linuxSupportedKeys() []uint16 {
-	seen := map[uint16]bool{
+var linuxUInputKeys = func() [linuxKeyMax + 1]bool {
+	keys := [linuxKeyMax + 1]bool{
 		linuxBtnLeft:   true,
 		linuxBtnRight:  true,
 		linuxBtnMiddle: true,
 		linuxBtnSide:   true,
 		linuxBtnExtra:  true,
 	}
-	keys := []uint16{linuxBtnLeft, linuxBtnRight, linuxBtnMiddle, linuxBtnSide, linuxBtnExtra}
 	for _, code := range linuxKeyCodes {
-		if seen[code] {
-			continue
-		}
-		seen[code] = true
-		keys = append(keys, code)
+		keys[code] = true
 	}
 	return keys
-}
+}()
 
 func (d *uinputDevice) Close() error {
 	if d == nil || d.fd < 0 {
@@ -703,6 +704,9 @@ func (d *uinputDevice) emitRel(code uint16, value int32) error {
 }
 
 func (d *uinputDevice) emitKey(code uint16, state State) error {
+	if code > linuxKeyMax || !linuxUInputKeys[code] {
+		return unsupported(fmt.Sprintf("linux uinput key code %d is not registered", code))
+	}
 	if !state.valid() {
 		return errors.New("makc: key state is unknown")
 	}

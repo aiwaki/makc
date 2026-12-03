@@ -57,7 +57,8 @@ const (
 	hidUsageMouse       = 0x02
 	hidUsageKeyboard    = 0x06
 
-	rawMouseMoveAbsolute = 0x0001
+	rawMouseMoveAbsolute   = 0x0001
+	rawMouseVirtualDesktop = 0x0002
 
 	rawMouseLeftButtonDown   = 0x0001
 	rawMouseLeftButtonUp     = 0x0002
@@ -91,40 +92,56 @@ func (b *winBackend) ListenInput(ctx context.Context, opts ListenOptions) (*List
 	}
 }
 
-// ensureHookCallbacks lazily registers thunks for the LL mouse and keyboard hooks. Call from
-// any goroutine; the sync.Once guarantees a single registration even under
-// race. windows.NewCallback slots are never freed, so registering them once
-// per backend is the only way to use Listen repeatedly without exhausting
-// the global thunk table.
-func (b *winBackend) ensureHookCallbacks() {
-	b.hookCallbacksOnce.Do(func() {
-		b.mouseHookCallback = windows.NewCallback(func(nCode int, wParam uintptr, lParam *msllHookStruct) uintptr {
+type winHookRoute struct {
+	backend *winBackend
+	emit    func(InputEvent)
+}
+
+var winHookRoutes sync.Map // thread ID -> winHookRoute
+
+var winHookCallbacks struct {
+	sync.Once
+	mouse, keyboard uintptr
+}
+
+// NewCallback slots last for the process. Low-level hooks invoke their
+// callbacks on the installing thread, which identifies the temporary route.
+func ensureWinHookCallbacks(api *winAPI) {
+	winHookCallbacks.Do(func() {
+		next := api.procCallNextHookEx
+		winHookCallbacks.mouse = windows.NewCallback(func(nCode int32, wParam uintptr, lParam *msllHookStruct) uintptr {
 			if nCode >= 0 && lParam != nil {
-				// Cursor cache update runs unconditionally so CursorPos
-				// can serve from cache while a listener is active. Pt
-				// is documented to be valid for every WH_MOUSE_LL
-				// callback regardless of message type.
-				p := Point{X: int(lParam.Pt.X), Y: int(lParam.Pt.Y)}
-				b.cachedCursor.Store(&p)
-				if e := b.activeMouseEmitter.Load(); e != nil {
-					if event, ok := mouseHookEvent(uint32(wParam), lParam); ok {
-						e.emit(event)
-					}
-				}
+				dispatchWinMouseHook(windows.GetCurrentThreadId(), uint32(wParam), lParam)
 			}
-			return b.api.callNextHookEx(0, int32(nCode), wParam, uintptr(unsafe.Pointer(lParam)))
+			r, _, _ := next.Call(0, uintptr(nCode), wParam, uintptr(unsafe.Pointer(lParam)))
+			return r
 		})
-		b.kbdHookCallback = windows.NewCallback(func(nCode int, wParam uintptr, lParam *kbdllHookStruct) uintptr {
-			if nCode >= 0 {
-				if e := b.activeKbdEmitter.Load(); e != nil && lParam != nil {
-					if event, ok := keyboardHookEvent(uint32(wParam), lParam); ok {
-						e.emit(event)
-					}
-				}
+		winHookCallbacks.keyboard = windows.NewCallback(func(nCode int32, wParam uintptr, lParam *kbdllHookStruct) uintptr {
+			if nCode >= 0 && lParam != nil {
+				dispatchWinKeyboardHook(windows.GetCurrentThreadId(), uint32(wParam), lParam)
 			}
-			return b.api.callNextHookEx(0, int32(nCode), wParam, uintptr(unsafe.Pointer(lParam)))
+			r, _, _ := next.Call(0, uintptr(nCode), wParam, uintptr(unsafe.Pointer(lParam)))
+			return r
 		})
 	})
+}
+
+func dispatchWinMouseHook(threadID, message uint32, hook *msllHookStruct) {
+	if value, ok := winHookRoutes.Load(threadID); ok {
+		route := value.(winHookRoute)
+		route.backend.cachedCursor.Store(&Point{X: int(hook.Pt.X), Y: int(hook.Pt.Y)})
+		if event, ok := mouseHookEvent(message, hook); ok {
+			route.emit(event)
+		}
+	}
+}
+
+func dispatchWinKeyboardHook(threadID, message uint32, hook *kbdllHookStruct) {
+	if value, ok := winHookRoutes.Load(threadID); ok {
+		if event, ok := keyboardHookEvent(message, hook); ok {
+			value.(winHookRoute).emit(event)
+		}
+	}
 }
 
 type inputListenerRunner func(context.Context, ListenOptions, *listenerStats, chan<- InputEvent, chan<- error, chan<- error)
@@ -160,77 +177,71 @@ func (b *winBackend) runHookInputListener(ctx context.Context, opts ListenOption
 	defer runtime.UnlockOSThread()
 	defer close(events)
 
-	b.ensureHookCallbacks()
+	ensureWinHookCallbacks(b.api)
 	threadID := windows.GetCurrentThreadId()
 
-	emitter := &hookEmitter{
-		emit: func(event InputEvent) {
-			markOwnInputEvent(&event, b.inputTag)
-			if !prepareInputEvent(&event, opts) {
-				return
-			}
-			select {
-			case events <- event:
-				stats.delivered.Add(1)
-			default:
-				stats.dropped.Add(1)
-			}
-		},
+	emit := func(event InputEvent) {
+		markOwnInputEvent(&event, b.inputTag)
+		if !prepareInputEvent(&event, opts) {
+			return
+		}
+		select {
+		case events <- event:
+			stats.delivered.Add(1)
+		default:
+			stats.dropped.Add(1)
+		}
 	}
+	winHookRoutes.Store(threadID, winHookRoute{backend: b, emit: emit})
 
 	type installed struct {
 		hook    uintptr
 		release func()
 	}
 	var hooks []installed
-	cleanup := func() {
-		// Detach emitters before unhooking so a tail-end callback in
-		// flight finds an empty slot and short-circuits to CallNextHookEx.
-		for _, h := range hooks {
-			h.release()
-		}
+	defer func() {
+		winHookRoutes.Delete(threadID)
 		for i := len(hooks) - 1; i >= 0; i-- {
 			if hooks[i].hook != 0 {
 				b.api.unhookWindowsHookEx(hooks[i].hook)
 			}
+			hooks[i].release()
 		}
-	}
+	}()
 
 	if opts.Mask&ListenMouse != 0 {
-		if !b.activeMouseEmitter.CompareAndSwap(nil, emitter) {
+		if !b.mouseHookActive.CompareAndSwap(false, true) {
 			ready <- errors.New("makc: another mouse hook listener is already active on this client")
 			done <- nil
 			return
 		}
-		hook, err := b.api.setWindowsHookEx(whMouseLL, b.mouseHookCallback, 0, 0)
+		hook, err := b.api.setWindowsHookEx(whMouseLL, winHookCallbacks.mouse, 0, 0)
 		if err != nil {
-			b.activeMouseEmitter.Store(nil)
+			b.mouseHookActive.Store(false)
 			ready <- err
 			done <- nil
 			return
 		}
 		hooks = append(hooks, installed{hook: hook, release: func() {
-			b.activeMouseEmitter.Store(nil)
 			b.cachedCursor.Store(nil)
+			b.mouseHookActive.Store(false)
 		}})
 	}
 
 	if opts.Mask&ListenKeyboard != 0 {
-		if !b.activeKbdEmitter.CompareAndSwap(nil, emitter) {
-			cleanup()
+		if !b.kbdHookActive.CompareAndSwap(false, true) {
 			ready <- errors.New("makc: another keyboard hook listener is already active on this client")
 			done <- nil
 			return
 		}
-		hook, err := b.api.setWindowsHookEx(whKeyboardLL, b.kbdHookCallback, 0, 0)
+		hook, err := b.api.setWindowsHookEx(whKeyboardLL, winHookCallbacks.keyboard, 0, 0)
 		if err != nil {
-			b.activeKbdEmitter.Store(nil)
-			cleanup()
+			b.kbdHookActive.Store(false)
 			ready <- err
 			done <- nil
 			return
 		}
-		hooks = append(hooks, installed{hook: hook, release: func() { b.activeKbdEmitter.Store(nil) }})
+		hooks = append(hooks, installed{hook: hook, release: func() { b.kbdHookActive.Store(false) }})
 	}
 
 	if len(hooks) == 0 {
@@ -258,8 +269,6 @@ func (b *winBackend) runHookInputListener(ctx context.Context, opts ListenOption
 			break
 		}
 	}
-
-	cleanup()
 
 	if stopped {
 		done <- nil
@@ -542,10 +551,10 @@ func (b *winBackend) rawInputEvents(handle uintptr) ([]InputEvent, error) {
 	if _, err := b.api.getRawInputData(handle, ridInput, unsafe.Pointer(&buf[0]), &size, headerSize); err != nil {
 		return nil, fmt.Errorf("makc: GetRawInputData(input) failed: %w", err)
 	}
-	return parseRawInputEvents(buf), nil
+	return b.parseRawInputEvents(buf), nil
 }
 
-func parseRawInputEvents(buf []byte) []InputEvent {
+func (b *winBackend) parseRawInputEvents(buf []byte) []InputEvent {
 	if len(buf) < int(unsafe.Sizeof(rawInputHeader{})) {
 		return nil
 	}
@@ -563,7 +572,12 @@ func parseRawInputEvents(buf []byte) []InputEvent {
 		if len(buf) < int(unsafe.Sizeof(rawInputHeader{})+unsafe.Sizeof(rawMouse{})) {
 			return nil
 		}
-		return rawMouseEvents(base, *(*rawMouse)(data))
+		mouse := *(*rawMouse)(data)
+		var origin, size Point
+		if mouse.Flags&rawMouseMoveAbsolute != 0 {
+			origin, size = b.rawInputDesktopBounds(mouse.Flags&rawMouseVirtualDesktop != 0)
+		}
+		return rawMouseEvents(base, mouse, origin, size)
 	case rimTypeKeyboard:
 		if len(buf) < int(unsafe.Sizeof(rawInputHeader{})+unsafe.Sizeof(rawKeyboard{})) {
 			return nil
@@ -575,19 +589,33 @@ func parseRawInputEvents(buf []byte) []InputEvent {
 	return nil
 }
 
-func rawMouseEvents(base InputEvent, mouse rawMouse) []InputEvent {
+func (b *winBackend) rawInputDesktopBounds(virtual bool) (origin, size Point) {
+	metric := func(index int32) int { return int(b.api.getSystemMetrics(index)) }
+	if virtual {
+		return Point{X: metric(smXVirtualScreen), Y: metric(smYVirtualScreen)},
+			Point{X: metric(smCXVirtualScreen), Y: metric(smCYVirtualScreen)}
+	}
+	return Point{}, Point{X: metric(smCXScreen), Y: metric(smCYScreen)}
+}
+
+func rawMouseEvents(base InputEvent, mouse rawMouse, origin, size Point) []InputEvent {
 	base.ExtraInfo = uintptr(mouse.ExtraInformation)
 	events := make([]InputEvent, 0, 4)
 
-	if mouse.LastX != 0 || mouse.LastY != 0 {
+	if mouse.Flags&rawMouseMoveAbsolute != 0 {
+		if size.X > 0 && size.Y > 0 {
+			event := base
+			event.Kind = InputEventMouseMove
+			x := rawMousePixel(mouse.LastX, origin.X, size.X)
+			y := rawMousePixel(mouse.LastY, origin.Y, size.Y)
+			event.Mouse.Move = Abs(x, y)
+			event.Mouse.Position = Point{X: x, Y: y}
+			events = append(events, event)
+		}
+	} else if mouse.LastX != 0 || mouse.LastY != 0 {
 		event := base
 		event.Kind = InputEventMouseMove
-		if mouse.Flags&rawMouseMoveAbsolute != 0 {
-			event.Mouse.Move = Abs(int(mouse.LastX), int(mouse.LastY))
-			event.Mouse.Position = Point{X: int(mouse.LastX), Y: int(mouse.LastY)}
-		} else {
-			event.Mouse.Move = Rel(int(mouse.LastX), int(mouse.LastY))
-		}
+		event.Mouse.Move = Rel(int(mouse.LastX), int(mouse.LastY))
 		events = append(events, event)
 	}
 
@@ -626,6 +654,12 @@ func rawMouseEvents(base InputEvent, mouse rawMouse) []InputEvent {
 	}
 
 	return events
+}
+
+func rawMousePixel(normalized int32, origin, size int) int {
+	const endpoint = 65535
+	coordinate := int64(min(max(normalized, 0), endpoint))
+	return origin + int((coordinate*int64(size-1)+endpoint/2)/endpoint)
 }
 
 func rawKeyboardEvent(base InputEvent, keyboard rawKeyboard) (InputEvent, bool) {

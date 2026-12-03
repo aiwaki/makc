@@ -75,6 +75,7 @@ type portalInjector struct {
 	hasPointer  bool
 	monitor     *portalMonitor
 	closed      bool
+	callNotify  func(context.Context, string, ...any) error
 }
 
 func openPortalInjector(ctx context.Context, mask uint32, absolute bool) (*portalInjector, error) {
@@ -99,14 +100,22 @@ func openPortalInjector(ctx context.Context, mask uint32, absolute bool) (*porta
 	}
 
 	pi := &portalInjector{
-		conn:    conn,
-		signals: signals,
+		conn:       conn,
+		signals:    signals,
+		callNotify: bindPortalNotify(conn),
 	}
 
 	if err := pi.bringUpSession(ctx, mask, absolute); err != nil {
 		return nil, joinError(err, pi.Close())
 	}
 	return pi, nil
+}
+
+func bindPortalNotify(conn *dbus.Conn) func(context.Context, string, ...any) error {
+	obj := conn.Object(portalDestination, dbus.ObjectPath(portalObjectPath))
+	return func(ctx context.Context, method string, args ...any) error {
+		return obj.CallWithContext(ctx, portalRemoteDesktop+"."+method, 0, args...).Store()
+	}
 }
 
 func (p *portalInjector) bringUpSession(ctx context.Context, mask uint32, absolute bool) error {
@@ -323,16 +332,35 @@ func (p *portalInjector) notify(ctx context.Context, method string, args ...any)
 
 	callCtx, cancel := contextWithFallback(ctx, portalCallTimeout)
 	defer cancel()
+	if err := callCtx.Err(); err != nil {
+		return err
+	}
 
 	prepended := make([]any, 0, len(args)+1)
 	prepended = append(prepended, p.sessionPath)
 	prepended = append(prepended, args...)
 
-	obj := p.conn.Object(portalDestination, dbus.ObjectPath(portalObjectPath))
-	if err := obj.CallWithContext(callCtx, portalRemoteDesktop+"."+method, 0, prepended...).Store(); err != nil {
-		return fmt.Errorf("makc: portal %s: %w", method, err)
+	if err := p.callNotify(callCtx, method, prepended...); err != nil {
+		wrapped := fmt.Errorf("makc: portal %s: %w", method, err)
+		if canceled := callCtx.Err(); canceled != nil && errors.Is(err, canceled) {
+			return &portalUnacknowledged{wrapped}
+		}
+		return wrapped
 	}
 	return nil
+}
+
+// Cancellation of the local reply wait does not withdraw a sent D-Bus call.
+type portalUnacknowledged struct{ error }
+
+func (e *portalUnacknowledged) Unwrap() error { return e.error }
+
+func portalBatchProgress(confirmed int, state State, err error) error {
+	var unacknowledged *portalUnacknowledged
+	if state == Down && errors.As(err, &unacknowledged) {
+		return &batchError{confirmed: confirmed, possibleDown: true, err: err}
+	}
+	return batchProgress(confirmed, err)
 }
 
 func contextWithFallback(parent context.Context, fallback time.Duration) (context.Context, context.CancelFunc) {

@@ -12,12 +12,17 @@ for tagged releases.
   capability reporting.
 - Added opt-in absolute Wayland pointer support for a monitor selected through
   the desktop portal.
-- Paired gestures and sequences attempt to release confirmed holds on failure.
+- Paired gestures and sequences attempt to release holds on failure, even
+  when the Wayland portal might have applied a press without replying.
   Closing a client stops operations and waits for listener cleanup.
-- Fixed Windows Raw Input ownership conflicts and absolute coordinate bounds.
+- Windows and macOS listeners reuse process-wide native callbacks across clients.
+- Fixed Windows Raw Input ownership conflicts and mapped absolute input to
+  screen coordinates. macOS listeners now report both scroll axes.
 - Standardized macOS listener reports for left-side modifier keys.
 - Added evdev overrun recovery and the `Listener.Overruns` counter.
-- Fixed overflow at the largest supported delay range and expanded native CI.
+- Linux state queries refresh evdev devices after hot-plug. Unsupported uinput
+  scan codes return an error, and the setup script grants uinput access separately.
+- Bounded movement profile sizes, fixed delay range overflow, and expanded native CI.
 
 ## [0.2.0] - 2026-05-15
 

@@ -7,10 +7,12 @@ import (
 	"time"
 )
 
-// batchError records a confirmed prefix of logical events.
+// batchError records a confirmed prefix and an optional unacknowledged Down
+// immediately after it, which may still require a matching Up on cleanup.
 type batchError struct {
-	confirmed int
-	err       error
+	confirmed    int
+	possibleDown bool
+	err          error
 }
 
 func (e *batchError) Error() string { return e.err.Error() }
@@ -20,7 +22,7 @@ func batchProgress(confirmed int, err error) error {
 	if err == nil || confirmed == 0 {
 		return err
 	}
-	return &batchError{confirmed, err}
+	return &batchError{confirmed: confirmed, err: err}
 }
 
 func (c *Client) withInput(ctx context.Context, run func(context.Context) error) error {
@@ -58,7 +60,11 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 				n = 0
 				var partial *batchError
 				if errors.As(err, &partial) {
-					n = min(partial.confirmed, len(batch))
+					n = partial.confirmed
+					if partial.possibleDown {
+						n++
+					}
+					n = min(n, len(batch))
 				}
 			}
 			for _, event := range batch[:n] {

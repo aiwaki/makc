@@ -1,10 +1,21 @@
 package makc
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestMovementProfileBoundsStepAllocation(t *testing.T) {
+	for _, p := range []MovementProfile{LinearMovement(math.MaxInt, 0), NaturalMovement(math.MaxInt, 0, 1)} {
+		end := Point{10, 20}
+		events := p.Events(Point{}, end)
+		if len(events) != MaxMovementSteps || events[len(events)-1].Move != Abs(end.X, end.Y) {
+			t.Fatalf("curve %v generated %d events or missed the endpoint", p.Curve, len(events))
+		}
+	}
+}
 
 func TestMovementProfileEvents(t *testing.T) {
 	events := LinearMovement(3, 30*time.Millisecond).Events(

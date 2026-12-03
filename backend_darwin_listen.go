@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -73,7 +73,7 @@ const (
 // taps. Bound lazily on first ListenInput call to avoid paying the Dlsym
 // cost when the backend is only used for injection.
 type darwinListenAPI struct {
-	cgEventTapCreate              func(uint32, uint32, uint32, uint64, uintptr, unsafe.Pointer) uintptr
+	cgEventTapCreate              func(uint32, uint32, uint32, uint64, uintptr, uintptr) uintptr
 	cgEventTapEnable              func(uintptr, bool)
 	cgEventTapIsEnabled           func(uintptr) bool
 	cgEventGetType                func(uintptr) uint32
@@ -87,102 +87,64 @@ type darwinListenAPI struct {
 	cfRunLoopRemoveSource         func(uintptr, uintptr, uintptr)
 	cfRunLoopRunInMode            func(uintptr, float64, bool) int32
 
-	// commonModesRef is the CFString "kCFRunLoopCommonModes". Used with
-	// CFRunLoopAddSource/CFRunLoopRemoveSource: a source registered in
-	// the common-modes set is automatically added to every mode that's
-	// currently a member of the set (default mode, modal panel mode,
-	// event tracking mode, etc).
-	//
-	// defaultModeRef is the CFString "kCFRunLoopDefaultMode". Used with
-	// CFRunLoopRunInMode: that call requires a real mode name, NOT the
-	// common-modes marker — passing kCFRunLoopCommonModes triggers the
-	// "invalid mode 'kCFRunLoopCommonModes' provided to
-	// CFRunLoopRunSpecific" warning at startup. The source is added via
-	// commonModesRef so events still flow into the default-mode loop.
-	//
-	// Both CFStrings are built locally via CFStringCreateWithCString.
-	// CFRunLoop matches modes by CFEqual, so a self-built CFString with
-	// the documented content acts as an alias for the global — without
-	// dereferencing the const symbols (purego/Dlsym on data symbols is
-	// fragile and vet-noisy).
-	commonModesRef uintptr
+	// Process-owned CFString for the concrete default run-loop mode.
 	defaultModeRef uintptr
 }
 
 // kCFStringEncodingASCII = 0x0600. ASCII is sufficient for the mode name.
 const kCFStringEncodingASCII = 0x0600
 
-func (b *darwinBackend) ensureListenAPI() error {
-	b.listenAPIOnce.Do(func() {
-		appServices, err := purego.Dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+var getDarwinListenAPI = sync.OnceValues(func() (*darwinListenAPI, error) {
+	appServices, err := purego.Dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil, fmt.Errorf("makc: load ApplicationServices.framework: %w", err)
+	}
+	coreFoundation, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil, fmt.Errorf("makc: load CoreFoundation.framework: %w", err)
+	}
+
+	la := &darwinListenAPI{}
+	bindings := []struct {
+		handle uintptr
+		fptr   any
+		name   string
+	}{
+		{appServices, &la.cgEventTapCreate, "CGEventTapCreate"},
+		{appServices, &la.cgEventTapEnable, "CGEventTapEnable"},
+		{appServices, &la.cgEventTapIsEnabled, "CGEventTapIsEnabled"},
+		{appServices, &la.cgEventGetType, "CGEventGetType"},
+		{appServices, &la.cgEventGetFlags, "CGEventGetFlags"},
+		{appServices, &la.cgEventGetLocation, "CGEventGetLocation"},
+		{appServices, &la.cgEventGetIntegerValueField, "CGEventGetIntegerValueField"},
+		{coreFoundation, &la.cfStringCreateWithCString, "CFStringCreateWithCString"},
+		{coreFoundation, &la.cfMachPortCreateRunLoopSource, "CFMachPortCreateRunLoopSource"},
+		{coreFoundation, &la.cfRunLoopGetCurrent, "CFRunLoopGetCurrent"},
+		{coreFoundation, &la.cfRunLoopAddSource, "CFRunLoopAddSource"},
+		{coreFoundation, &la.cfRunLoopRemoveSource, "CFRunLoopRemoveSource"},
+		{coreFoundation, &la.cfRunLoopRunInMode, "CFRunLoopRunInMode"},
+	}
+	for _, bind := range bindings {
+		proc, err := purego.Dlsym(bind.handle, bind.name)
 		if err != nil {
-			b.listenAPIErr = fmt.Errorf("makc: load ApplicationServices.framework: %w", err)
-			return
+			return nil, fmt.Errorf("makc: load %s: %w", bind.name, err)
 		}
-		coreFoundation, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW|purego.RTLD_GLOBAL)
-		if err != nil {
-			b.listenAPIErr = fmt.Errorf("makc: load CoreFoundation.framework: %w", err)
-			return
-		}
+		purego.RegisterFunc(bind.fptr, proc)
+	}
 
-		la := &darwinListenAPI{}
-		bindings := []struct {
-			handle uintptr
-			fptr   any
-			name   string
-		}{
-			{appServices, &la.cgEventTapCreate, "CGEventTapCreate"},
-			{appServices, &la.cgEventTapEnable, "CGEventTapEnable"},
-			{appServices, &la.cgEventTapIsEnabled, "CGEventTapIsEnabled"},
-			{appServices, &la.cgEventGetType, "CGEventGetType"},
-			{appServices, &la.cgEventGetFlags, "CGEventGetFlags"},
-			{appServices, &la.cgEventGetLocation, "CGEventGetLocation"},
-			{appServices, &la.cgEventGetIntegerValueField, "CGEventGetIntegerValueField"},
-			{coreFoundation, &la.cfStringCreateWithCString, "CFStringCreateWithCString"},
-			{coreFoundation, &la.cfMachPortCreateRunLoopSource, "CFMachPortCreateRunLoopSource"},
-			{coreFoundation, &la.cfRunLoopGetCurrent, "CFRunLoopGetCurrent"},
-			{coreFoundation, &la.cfRunLoopAddSource, "CFRunLoopAddSource"},
-			{coreFoundation, &la.cfRunLoopRemoveSource, "CFRunLoopRemoveSource"},
-			{coreFoundation, &la.cfRunLoopRunInMode, "CFRunLoopRunInMode"},
-		}
-		for _, bind := range bindings {
-			proc, err := purego.Dlsym(bind.handle, bind.name)
-			if err != nil {
-				b.listenAPIErr = fmt.Errorf("makc: load %s: %w", bind.name, err)
-				return
-			}
-			purego.RegisterFunc(bind.fptr, proc)
-		}
-
-		// Build CFStrings for the run-loop modes we use. See doc on
-		// commonModesRef / defaultModeRef for why these are built
-		// locally instead of dereferencing the global symbols.
-		commonName := []byte("kCFRunLoopCommonModes\x00")
-		la.commonModesRef = la.cfStringCreateWithCString(0, &commonName[0], kCFStringEncodingASCII)
-		if la.commonModesRef == 0 {
-			b.listenAPIErr = errors.New("makc: CFStringCreateWithCString(kCFRunLoopCommonModes) failed")
-			return
-		}
-		defaultName := []byte("kCFRunLoopDefaultMode\x00")
-		la.defaultModeRef = la.cfStringCreateWithCString(0, &defaultName[0], kCFStringEncodingASCII)
-		if la.defaultModeRef == 0 {
-			b.listenAPIErr = errors.New("makc: CFStringCreateWithCString(kCFRunLoopDefaultMode) failed")
-			return
-		}
-
-		b.listenAPI = la
-	})
-	return b.listenAPIErr
-}
+	defaultName := []byte("kCFRunLoopDefaultMode\x00")
+	la.defaultModeRef = la.cfStringCreateWithCString(0, &defaultName[0], kCFStringEncodingASCII)
+	if la.defaultModeRef == 0 {
+		return nil, errors.New("makc: CFStringCreateWithCString(kCFRunLoopDefaultMode) failed")
+	}
+	return la, nil
+})
 
 // ListenInput installs a CGEventTap at the HID stream and dispatches events
 // onto the listener channel. Requires Input Monitoring permission. Replaces
 // the previous "not implemented" stub.
 func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*Listener, error) {
 	if err := checkContext(ctx); err != nil {
-		return nil, err
-	}
-	if err := b.ensureListenAPI(); err != nil {
 		return nil, err
 	}
 	switch opts.Backend {
@@ -195,6 +157,10 @@ func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*L
 	default:
 		return nil, unsupported("unknown listen backend")
 	}
+	api, err := getDarwinListenAPI()
+	if err != nil {
+		return nil, err
+	}
 
 	if !b.activeListener.CompareAndSwap(false, true) {
 		return nil, errors.New("makc: another macOS listener is already active on this client")
@@ -206,7 +172,7 @@ func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*L
 	stats := newListenerStats()
 
 	done := startListenerJob(func(result chan<- error) {
-		b.runEventTapListener(ctx, opts, stats, events, ready, result)
+		b.runEventTapListener(ctx, api, opts, stats, events, ready, result)
 	})
 
 	select {
@@ -224,25 +190,20 @@ func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*L
 	}
 }
 
-// tapDispatcher is the per-listener routing target captured by the tap
-// callback closure. Stored in atomic.Pointer so the callback can detach
-// cleanly when the listener stops.
+// tapDispatcher is the per-listener routing target for the shared callback.
 type tapDispatcher struct {
 	emit    func(InputEvent)
 	tapPort uintptr // for re-enable on tap-disabled events
 	api     *darwinListenAPI
 }
 
-func (b *darwinBackend) runEventTapListener(ctx context.Context, opts ListenOptions, stats *listenerStats, events chan<- InputEvent, ready chan<- error, done chan<- error) {
+func (b *darwinBackend) runEventTapListener(ctx context.Context, api *darwinListenAPI, opts ListenOptions, stats *listenerStats, events chan<- InputEvent, ready chan<- error, done chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(events)
 	defer b.activeListener.Store(false)
 
-	api := b.listenAPI
 	dispatcher := &tapDispatcher{api: api}
-	b.activeTapDispatcher.Store(dispatcher)
-	defer b.activeTapDispatcher.Store(nil)
 
 	dispatcher.emit = func(event InputEvent) {
 		markOwnInputEvent(&event, b.InputTag())
@@ -264,14 +225,15 @@ func (b *darwinBackend) runEventTapListener(ctx context.Context, opts ListenOpti
 		return
 	}
 
-	b.ensureTapCallback()
+	ref := registerDarwinTap(dispatcher)
+	defer darwinTapRoutes.Delete(ref)
 	tapPort := api.cgEventTapCreate(
 		cgSessionEventTap,
 		cgHeadInsertEventTap,
 		cgEventTapOptionListenOnly,
 		mask,
-		b.tapCallback,
-		nil,
+		darwinTapCallback(),
+		ref,
 	)
 	if tapPort == 0 {
 		ready <- errors.New("makc: CGEventTapCreate failed (Input Monitoring permission required)")
@@ -334,31 +296,32 @@ func (b *darwinBackend) runEventTapListener(ctx context.Context, opts ListenOpti
 	done <- nil
 }
 
-// ensureTapCallback registers the singleton CGEventTap callback. Same
-// motivation as ensureHookCallbacks on Windows: NewCallback slots are
-// finite and not reclaimable, so we register one and route through
-// activeTapDispatcher.
-func (b *darwinBackend) ensureTapCallback() {
-	b.tapCallbackOnce.Do(func() {
-		b.tapCallback = purego.NewCallback(func(proxy uintptr, eventType uint32, event uintptr, refcon uintptr) uintptr {
-			d := b.activeTapDispatcher.Load()
-			if d == nil {
-				return event
-			}
-			// Tap re-enable on watchdog timeouts. macOS disables the tap
-			// if its callback exceeds the eventSuppressionStateRemoteSyntheticEvents
-			// budget; we re-enable to keep listening.
-			if eventType == cgEventTapDisabledByTimeout || eventType == cgEventTapDisabledByUserInput {
-				d.api.cgEventTapEnable(d.tapPort, true)
-				return event
-			}
-			ev, ok := darwinTapToEvent(d.api, eventType, event)
-			if ok {
-				d.emit(ev)
-			}
-			return event
-		})
-	})
+var darwinTapRoutes sync.Map // refcon -> *tapDispatcher
+var darwinTapRef atomic.Uintptr
+
+func registerDarwinTap(d *tapDispatcher) uintptr {
+	// Quartz passes the opaque refcon back without dereferencing it.
+	ref := darwinTapRef.Add(1)
+	darwinTapRoutes.Store(ref, d)
+	return ref
+}
+
+var darwinTapCallback = sync.OnceValue(func() uintptr { return purego.NewCallback(dispatchDarwinTap) })
+
+func dispatchDarwinTap(_ uintptr, eventType uint32, event, refcon uintptr) uintptr {
+	value, ok := darwinTapRoutes.Load(refcon)
+	if !ok {
+		return event
+	}
+	d := value.(*tapDispatcher)
+	if eventType == cgEventTapDisabledByTimeout || eventType == cgEventTapDisabledByUserInput {
+		d.api.cgEventTapEnable(d.tapPort, true)
+	} else if eventType == cgEventScrollWheel {
+		darwinEmitScroll(d.api, event, d.emit)
+	} else if ev, ok := darwinTapToEvent(d.api, eventType, event); ok {
+		d.emit(ev)
+	}
+	return event
 }
 
 // darwinEventMask builds the eventsOfInterest bitmask for CGEventTapCreate
@@ -390,21 +353,39 @@ func darwinEventMask(mask ListenMask) uint64 {
 	return m
 }
 
-// darwinTapToEvent converts a CGEventRef into makc's InputEvent. Returns
-// ok=false for event types not relevant to listeners (tap-disabled events
-// are handled in the callback before reaching here).
-func darwinTapToEvent(api *darwinListenAPI, eventType uint32, event uintptr) (InputEvent, bool) {
-	loc := api.cgEventGetLocation(event)
+func darwinTapBaseEvent(api *darwinListenAPI, event uintptr) InputEvent {
 	// macOS attaches the source process PID to every event. Real HID
 	// input from the kernel reports PID 0; anything posted from
 	// userspace via CGEventPost/CGEventCreate carries the posting
 	// process's PID. Treat non-zero PID as the macOS analogue of
 	// LLMHF_INJECTED on Windows.
-	base := InputEvent{
+	return InputEvent{
 		Time:      time.Now(),
 		ExtraInfo: uintptr(api.cgEventGetIntegerValueField(event, cgEventSourceUserData)),
 		Injected:  api.cgEventGetIntegerValueField(event, cgEventSourceUnixProcessID) != 0,
 	}
+}
+
+func darwinEmitScroll(api *darwinListenAPI, event uintptr, emit func(InputEvent)) {
+	base := darwinTapBaseEvent(api, event)
+	loc := api.cgEventGetLocation(event)
+	base.Mouse.Position = Point{X: int(loc.X), Y: int(loc.Y)}
+	if delta := api.cgEventGetIntegerValueField(event, cgScrollWheelEventDeltaAxis1); delta != 0 {
+		base.Kind = InputEventMouseWheel
+		base.Mouse.Delta = int(delta) * WheelDelta
+		emit(base)
+	}
+	if delta := api.cgEventGetIntegerValueField(event, cgScrollWheelEventDeltaAxis2); delta != 0 {
+		base.Kind = InputEventMouseHWheel
+		base.Mouse.Delta = int(delta) * WheelDelta
+		emit(base)
+	}
+}
+
+// Scroll events can carry two axes and are dispatched separately.
+func darwinTapToEvent(api *darwinListenAPI, eventType uint32, event uintptr) (InputEvent, bool) {
+	base := darwinTapBaseEvent(api, event)
+	loc := api.cgEventGetLocation(event)
 	base.Mouse.Position = Point{X: int(loc.X), Y: int(loc.Y)}
 
 	switch eventType {
@@ -441,10 +422,6 @@ func darwinTapToEvent(api *darwinListenAPI, eventType uint32, event uintptr) (In
 		base.Kind = InputEventMouseButton
 		base.Mouse.Button = darwinOtherMouseButton(api.cgEventGetIntegerValueField(event, cgMouseEventButtonNumber))
 		base.Mouse.State = Up
-		return base, true
-	case cgEventScrollWheel:
-		base.Kind = InputEventMouseWheel
-		base.Mouse.Delta = int(api.cgEventGetIntegerValueField(event, cgScrollWheelEventDeltaAxis1)) * WheelDelta
 		return base, true
 	case cgEventKeyDown:
 		base.Kind = InputEventKey

@@ -8,7 +8,54 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/ebitengine/purego"
 )
+
+func TestDarwinSharedTapDispatchesBothScrollAxes(t *testing.T) {
+	api, err := newDarwinAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen, err := getDarwinListenAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var invoke func(uintptr, uint32, uintptr, uintptr) uintptr
+	purego.RegisterFunc(&invoke, darwinTapCallback())
+	var got []InputEvent
+	ref := registerDarwinTap(&tapDispatcher{api: listen, emit: func(e InputEvent) { got = append(got, e) }})
+	t.Cleanup(func() { darwinTapRoutes.Delete(ref) })
+	for _, vertical := range []int32{0, 2} {
+		got = nil
+		event := api.cgEventCreateScrollWheelEvent(0, cgScrollEventUnitLine, 2, vertical, -1, 0)
+		if event == 0 {
+			t.Fatal("CGEventCreateScrollWheelEvent2 returned 0")
+		}
+		if delta := listen.cgEventGetIntegerValueField(event, cgScrollWheelEventDeltaAxis2); delta != -1 {
+			api.cfRelease(event)
+			t.Fatalf("native event horizontal delta = %d, want -1", delta)
+		}
+		returned := invoke(0, cgEventScrollWheel, event, ref)
+		api.cfRelease(event)
+		if returned != event {
+			t.Fatalf("tap returned %v, want unmodified event %v", returned, event)
+		}
+		if vertical != 0 {
+			if len(got) != 2 || got[0].Kind != InputEventMouseWheel || got[0].Mouse.Delta != int(vertical)*WheelDelta {
+				t.Fatalf("unexpected diagonal scroll: %+v", got)
+			}
+			got = got[1:]
+		}
+		if len(got) != 1 || got[0].Kind != InputEventMouseHWheel || got[0].Mouse.Delta != -WheelDelta {
+			t.Fatalf("unexpected horizontal scroll: %+v", got)
+		}
+	}
+	darwinTapRoutes.Delete(ref)
+	if result := invoke(0, cgEventScrollWheel, 123, ref); result != 123 || len(got) != 1 {
+		t.Fatal("detached tap still dispatches events")
+	}
+}
 
 func TestDarwinCancelTapIntegration(t *testing.T) {
 	if os.Getenv("MAKC_TEST_DARWIN_INPUT") != "1" {
@@ -98,7 +145,7 @@ func TestDarwinAPIEventCreation(t *testing.T) {
 		t.Fatal("CGEventSourceCreate returned 0")
 	}
 
-	event = api.cgEventCreateScrollWheelEvent(source, cgScrollEventUnitLine, 2, int32(1), int32(0))
+	event = api.cgEventCreateScrollWheelEvent(source, cgScrollEventUnitLine, 2, 1, 0, 0)
 	if event == 0 {
 		t.Fatal("CGEventCreateScrollWheelEvent returned 0")
 	}

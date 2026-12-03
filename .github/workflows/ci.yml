@@ -39,6 +39,9 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: Portal cancellation on an isolated D-Bus session
+        run: dbus-run-session -- env MAKC_TEST_PORTAL_BUS=1 go test -run '^TestPortalCanceledReplyDBusIntegration$' -count=1 -v .
+
       - name: Linux uinput integration smoke
         run: |
           sudo modprobe uinput || true

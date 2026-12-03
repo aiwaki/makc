@@ -586,6 +586,9 @@ func parseListenBackend(name string) (makc.ListenBackend, error) {
 }
 
 func parseMovementProfile(name string, steps int, duration time.Duration, jitter int, seed int64) (makc.MovementProfile, error) {
+	if steps < 1 || steps > makc.MaxMovementSteps {
+		return makc.MovementProfile{}, fmt.Errorf("-steps must be between 1 and %d", makc.MaxMovementSteps)
+	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "ease", "easeinout", "ease-in-out":
 		return makc.EaseInOutMovement(steps, duration), nil

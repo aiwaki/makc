@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"unicode/utf16"
 	"unsafe"
@@ -64,20 +63,8 @@ type winBackend struct {
 	inputTag          uintptr
 	mouseMotionFlags  MouseMotionFlag
 
-	// Singleton callbacks for low-level hooks. windows.NewCallback
-	// allocates a thunk slot from a small
-	// global table (~2000 entries) that is never released. Allocating new
-	// slots per Listen call guarantees an eventual exhaustion panic on a
-	// long-running process. We register each callback at most once for
-	// the lifetime of the backend and route the actual event delivery
-	// through atomic-loaded emitter pointers, which Listen swaps in and
-	// out on start/stop.
-	hookCallbacksOnce sync.Once
-	mouseHookCallback uintptr
-	kbdHookCallback   uintptr
-
-	activeMouseEmitter atomic.Pointer[hookEmitter]
-	activeKbdEmitter   atomic.Pointer[hookEmitter]
+	mouseHookActive atomic.Bool
+	kbdHookActive   atomic.Bool
 
 	// cachedCursor is the most recent cursor position observed by an
 	// active mouse hook listener. Populated by the LL mouse hook on
@@ -86,14 +73,6 @@ type winBackend struct {
 	// a listener is keeping the cache fresh. Cleared on listener stop
 	// to prevent stale reads.
 	cachedCursor atomic.Pointer[Point]
-}
-
-// hookEmitter is the per-Listen receiver wired into the singleton hook
-// callbacks. Listen installs an emitter in the matching atomic.Pointer slot
-// before installing its OS hook and clears the slot on shutdown. The hot path
-// in the callback does one atomic load, one nil-check, and dispatches.
-type hookEmitter struct {
-	emit func(InputEvent)
 }
 
 func newSystemBackend(_ context.Context, cfg config) (systemBackend, error) {
@@ -192,7 +171,7 @@ func (b *winBackend) CursorPos(ctx context.Context) (Point, error) {
 		return Point{}, err
 	}
 
-	if b.activeMouseEmitter.Load() != nil {
+	if b.mouseHookActive.Load() {
 		if cached := b.cachedCursor.Load(); cached != nil {
 			return *cached, nil
 		}
@@ -835,11 +814,6 @@ func (a *winAPI) setWindowsHookEx(idHook int32, lpfn uintptr, hMod uintptr, thre
 		return 0, fmt.Errorf("makc: SetWindowsHookExW failed: %w", errnoOrDefault(e))
 	}
 	return r, nil
-}
-
-func (a *winAPI) callNextHookEx(hhk uintptr, nCode int32, wParam, lParam uintptr) uintptr {
-	r, _, _ := a.procCallNextHookEx.Call(hhk, uintptr(nCode), wParam, lParam)
-	return r
 }
 
 func (a *winAPI) unhookWindowsHookEx(hhk uintptr) {

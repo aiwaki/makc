@@ -129,8 +129,10 @@ non-root users) or run this once and re-login:
 sudo bash scripts/linux-uinput-permissions.sh "$USER"
 ```
 
-That installs a udev rule giving members of `input` group write access to
-`/dev/uinput`. Listening reads `/dev/input/event*` — same permission story.
+That installs a udev rule giving the dedicated `makc-uinput` group access to
+`/dev/uinput` only. Listening and key/button state queries read
+`/dev/input/event*` and require separate permission. The script does not add
+users to `input` or remove existing memberships from a previous installation.
 
 **Linux (Wayland).** Use the XDG desktop portal backend:
 
@@ -222,11 +224,12 @@ client.Run(ctx, seq)
 ```
 
 On cancellation or an error, `Run` and paired helpers such as `TapWithHold`
-and `DragFrom` attempt to release the keys and buttons they confirmed
-pressing and still expected to release. Check the returned error for cleanup
-failures. Explicit `Press`, `Release`, and `Inject` calls give you manual
-control. `Client.Close` cancels active operations and listeners before it
-closes the backend.
+and `DragFrom` attempt to release keys and buttons whose matching releases
+did not complete. On Wayland this includes a press that may have reached
+the portal before the reply wait was canceled. Check the returned error
+for cleanup failures. Explicit `Press`, `Release`, and `Inject` calls give
+you manual control. `Client.Close` cancels active operations and listeners
+before it closes the backend.
 
 `Fast`, `Balanced`, and `Careful` presets bundle interval timing for the most
 common cases:
