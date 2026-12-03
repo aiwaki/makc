@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -90,8 +91,7 @@ func (b *winBackend) ListenInput(ctx context.Context, opts ListenOptions) (*List
 	}
 }
 
-// ensureHookCallbacks lazily registers the singleton thunks for the LL mouse
-// hook, the LL keyboard hook, and the raw-input window procedure. Call from
+// ensureHookCallbacks lazily registers thunks for the LL mouse and keyboard hooks. Call from
 // any goroutine; the sync.Once guarantees a single registration even under
 // race. windows.NewCallback slots are never freed, so registering them once
 // per backend is the only way to use Listen repeatedly without exhausting
@@ -124,9 +124,6 @@ func (b *winBackend) ensureHookCallbacks() {
 			}
 			return b.api.callNextHookEx(0, int32(nCode), wParam, uintptr(unsafe.Pointer(lParam)))
 		})
-		b.wndProcCallback = windows.NewCallback(func(hwnd uintptr, message uint32, wParam uintptr, lParam uintptr) uintptr {
-			return b.api.defWindowProc(hwnd, message, wParam, lParam)
-		})
 	})
 }
 
@@ -136,21 +133,24 @@ func (b *winBackend) listenWithRunner(ctx context.Context, opts ListenOptions, r
 	ctx, cancel := context.WithCancel(ctx)
 
 	events := make(chan InputEvent, opts.Buffer)
-	done := make(chan error, 1)
 	ready := make(chan error, 1)
 	stats := newListenerStats()
 
-	go runner(ctx, opts, stats, events, ready, done)
+	done := startListenerJob(func(result chan<- error) {
+		runner(ctx, opts, stats, events, ready, result)
+	})
 
 	select {
 	case err := <-ready:
 		if err != nil {
 			cancel()
+			<-done
 			return nil, err
 		}
 		return newListener(events, done, cancel, stats), nil
 	case <-ctx.Done():
 		cancel()
+		<-done
 		return nil, ctx.Err()
 	}
 }
@@ -239,17 +239,15 @@ func (b *winBackend) runHookInputListener(ctx context.Context, opts ListenOption
 		return
 	}
 
-	go func() {
-		<-ctx.Done()
-		b.api.postThreadMessage(threadID, wmQuit, 0, 0)
-	}()
+	stopWake := b.wakeMessageLoopOnCancel(ctx, threadID)
+	defer stopWake()
 
 	ready <- nil
 
 	var stopped bool
 	var err error
 	var msg winMsg
-	for {
+	for ctx.Err() == nil {
 		result, getErr := b.api.getMessage(&msg, 0, 0, 0)
 		if getErr != nil {
 			err = getErr
@@ -275,8 +273,8 @@ func (b *winBackend) runRawInputListener(ctx context.Context, opts ListenOptions
 	defer runtime.UnlockOSThread()
 	defer close(events)
 
-	b.ensureHookCallbacks()
-	if err := b.ensureRawInputClass(); err != nil {
+	className, err := b.rawInputClass()
+	if err != nil {
 		ready <- err
 		done <- nil
 		return
@@ -290,7 +288,7 @@ func (b *winBackend) runRawInputListener(ctx context.Context, opts ListenOptions
 		return
 	}
 
-	hwnd, err := b.api.createWindowEx(0, b.rawClassName, windowName, 0, 0, 0, 0, 0, hwndMessage(), 0, 0, 0)
+	hwnd, err := b.api.createWindowEx(0, className, windowName, 0, 0, 0, 0, 0, hwndMessage(), 0, 0, 0)
 	if err != nil {
 		ready <- err
 		done <- nil
@@ -304,12 +302,13 @@ func (b *winBackend) runRawInputListener(ctx context.Context, opts ListenOptions
 		done <- nil
 		return
 	}
-	if err := b.api.registerRawInputDevices(&devices[0], uint32(len(devices)), uint32(unsafe.Sizeof(rawInputDevice{}))); err != nil {
+	if err := b.registerRawInputDevices(devices); err != nil {
 		ready <- err
 		done <- nil
 		return
 	}
-	defer b.unregisterRawInputDevices(opts.Mask)
+	var loopErr error
+	defer func() { done <- joinError(loopErr, b.unregisterRawInputDevices(devices)) }()
 
 	emit := func(event InputEvent) {
 		markOwnInputEvent(&event, b.inputTag)
@@ -324,24 +323,19 @@ func (b *winBackend) runRawInputListener(ctx context.Context, opts ListenOptions
 		}
 	}
 
-	go func() {
-		<-ctx.Done()
-		b.api.postThreadMessage(threadID, wmQuit, 0, 0)
-	}()
+	stopWake := b.wakeMessageLoopOnCancel(ctx, threadID)
+	defer stopWake()
 
 	ready <- nil
 
-	var stopped bool
-	var loopErr error
 	var msg winMsg
-	for {
+	for ctx.Err() == nil {
 		result, getErr := b.api.getMessage(&msg, 0, 0, 0)
 		if getErr != nil {
 			loopErr = getErr
 			break
 		}
 		if result == 0 {
-			stopped = true
 			break
 		}
 		if msg.Message != wmInput {
@@ -366,38 +360,72 @@ func (b *winBackend) runRawInputListener(ctx context.Context, opts ListenOptions
 
 	runtime.KeepAlive(windowName)
 
-	if stopped {
-		done <- nil
-		return
-	}
-	done <- loopErr
 }
 
-// ensureRawInputClass registers the message-only window class used by raw
-// input listeners. Class name is stable per process+backend so repeated
-// Listen calls reuse the same atom; the class is unregistered in
-// winBackend.Close. Bound wndProc is the singleton b.wndProcCallback.
-func (b *winBackend) ensureRawInputClass() error {
-	b.rawClassOnce.Do(func() {
+func (b *winBackend) wakeMessageLoopOnCancel(ctx context.Context, threadID uint32) func() {
+	// PeekMessage creates the thread's queue before cancellation can post.
+	b.api.peekQuitMessage(0)
+	stop, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		select {
+		case <-ctx.Done():
+		case <-stop:
+			return
+		}
+		retry := time.NewTicker(10 * time.Millisecond)
+		defer retry.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if b.api.postThreadMessage(threadID, wmQuit, 0, 0) {
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-retry.C:
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-finished
+		b.api.peekQuitMessage(1)
+	}
+}
+
+var rawWindowClass struct {
+	sync.Once
+	name *uint16
+	err  error
+}
+
+// Each raw input listener owns its window. The window class and the callback
+// outlive all of those windows and are shared across clients in the process.
+func (b *winBackend) rawInputClass() (*uint16, error) {
+	rawWindowClass.Do(func() {
 		name, err := windows.UTF16PtrFromString(fmt.Sprintf("makcRawInput%d", windows.GetCurrentProcessId()))
 		if err != nil {
-			b.rawClassErr = err
+			rawWindowClass.err = err
 			return
 		}
+		api := b.api
+		windowProc := windows.NewCallback(func(hwnd uintptr, message uint32, wParam uintptr, lParam uintptr) uintptr {
+			return api.defWindowProc(hwnd, message, wParam, lParam)
+		})
 		wc := wndClassEx{
 			CbSize:        uint32(unsafe.Sizeof(wndClassEx{})),
-			LpfnWndProc:   b.wndProcCallback,
+			LpfnWndProc:   windowProc,
 			LpszClassName: name,
 		}
-		atom, err := b.api.registerClassEx(&wc)
-		if err != nil {
-			b.rawClassErr = err
-			return
-		}
-		b.rawClassName = name
-		b.rawClassAtom = atom
+		_, rawWindowClass.err = api.registerClassEx(&wc)
+		rawWindowClass.name = name
 	})
-	return b.rawClassErr
+	return rawWindowClass.name, rawWindowClass.err
 }
 
 func rawInputDevices(mask ListenMask, hwnd uintptr, flags uint32) []rawInputDevice {
@@ -421,12 +449,83 @@ func rawInputDevices(mask ListenMask, hwnd uintptr, flags uint32) []rawInputDevi
 	return devices
 }
 
-func (b *winBackend) unregisterRawInputDevices(mask ListenMask) {
-	devices := rawInputDevices(mask, 0, ridevRemove)
-	if len(devices) == 0 {
-		return
+var rawRegistrationsMu sync.Mutex
+
+func (b *winBackend) registerRawInputDevices(devices []rawInputDevice) error {
+	rawRegistrationsMu.Lock()
+	defer rawRegistrationsMu.Unlock()
+	registered, err := b.api.registeredRawInputDevices()
+	if err != nil {
+		return err
 	}
-	_ = b.api.registerRawInputDevices(&devices[0], uint32(len(devices)), uint32(unsafe.Sizeof(rawInputDevice{})))
+	for _, requested := range devices {
+		if rawRegistrationConflict(requested, registered) {
+			return fmt.Errorf("makc: Raw Input device class %d:%d already registered in this process", requested.UsagePage, requested.Usage)
+		}
+	}
+	return b.api.registerRawInputDevices(&devices[0], uint32(len(devices)), uint32(unsafe.Sizeof(rawInputDevice{})))
+}
+
+func rawRegistrationConflict(requested rawInputDevice, registered []rawInputDevice) bool {
+	const pageOnly = 0x20
+	for _, existing := range registered {
+		if existing.UsagePage == requested.UsagePage &&
+			(existing.Usage == requested.Usage || existing.Usage == 0 && existing.Flags&pageOnly != 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *winBackend) unregisterRawInputDevices(devices []rawInputDevice) error {
+	rawRegistrationsMu.Lock()
+	defer rawRegistrationsMu.Unlock()
+	registered, err := b.api.registeredRawInputDevices()
+	if err != nil {
+		return err
+	}
+	remove := ownedRawRegistrations(devices, registered)
+	if len(remove) == 0 {
+		return nil
+	}
+	return b.api.registerRawInputDevices(&remove[0], uint32(len(remove)), uint32(unsafe.Sizeof(rawInputDevice{})))
+}
+
+func ownedRawRegistrations(devices, registered []rawInputDevice) []rawInputDevice {
+	var remove []rawInputDevice
+	for _, device := range devices {
+		for _, current := range registered {
+			if current.UsagePage == device.UsagePage && current.Usage == device.Usage && current.HwndTarget == device.HwndTarget {
+				remove = append(remove, rawInputDevice{UsagePage: device.UsagePage, Usage: device.Usage, Flags: ridevRemove})
+				break
+			}
+		}
+	}
+	return remove
+}
+
+func (a *winAPI) registeredRawInputDevices() ([]rawInputDevice, error) {
+	const failed = ^uint32(0)
+	const size = unsafe.Sizeof(rawInputDevice{})
+	for attempt := 0; attempt < 3; attempt++ {
+		var count uint32
+		n, _, e := a.procGetRegisteredRawInput.Call(0, uintptr(unsafe.Pointer(&count)), size)
+		if uint32(n) == failed && !errors.Is(e, windows.ERROR_INSUFFICIENT_BUFFER) {
+			return nil, fmt.Errorf("makc: query Raw Input registration count: %w", errnoOrDefault(e))
+		}
+		if count == 0 {
+			return nil, nil
+		}
+		devices := make([]rawInputDevice, count)
+		n, _, e = a.procGetRegisteredRawInput.Call(uintptr(unsafe.Pointer(&devices[0])), uintptr(unsafe.Pointer(&count)), size)
+		if uint32(n) != failed && n <= uintptr(len(devices)) {
+			return devices[:n], nil
+		}
+		if !errors.Is(e, windows.ERROR_INSUFFICIENT_BUFFER) {
+			return nil, fmt.Errorf("makc: read Raw Input registrations: %w", errnoOrDefault(e))
+		}
+	}
+	return nil, errors.New("makc: Raw Input registrations changed during enumeration")
 }
 
 func (b *winBackend) rawInputEvents(handle uintptr) ([]InputEvent, error) {

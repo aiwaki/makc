@@ -19,9 +19,8 @@ Synthesize mouse and keyboard input on Windows, macOS, and Linux from a single
 Go API. No cgo, no embedded DLL — just `purego`, `x/sys/windows`, and
 `x/sys/unix`.
 
-Use it for: desktop automation, RPA, accessibility tools, integration tests,
-macro keyboards, custom input devices, anything that needs to drive a UI as if
-a human were at the keyboard.
+Use it for desktop automation, accessibility tools, integration tests, and
+custom input tools.
 
 ---
 
@@ -32,10 +31,12 @@ go get github.com/aiwaki/makc
 ```
 
 Requires Go 1.23+.
+On recent macOS releases, Go 1.23 may need `-ldflags=-B=gobuildid` to
+produce a binary with the Mach-O UUID required by the system loader.
 
 ---
 
-## Hello, click
+## Quick start
 
 ```go
 package main
@@ -43,27 +44,30 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/aiwaki/makc"
 )
 
 func main() {
-	client, err := makc.Open()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := makc.OpenContext(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer client.Close()
 
-	ctx := context.Background()
-	if err := client.Mouse.Click(ctx, makc.ButtonLeft); err != nil {
+	if err := client.Mouse.MoveBy(ctx, 10, 0); err != nil {
 		log.Fatal(err)
 	}
 }
 ```
 
-That's it. `makc.Open()` picks the right backend for the current OS, asks for
-permissions if needed, and returns a `*Client`. Every method takes a `context`
-so you can cancel mid-sequence.
+`OpenContext` uses its context during startup. Pass a context to each
+operation to set its deadline. See [platform setup](#platform-setup) for
+desktop permissions and backend selection.
 
 ### A few more recipes
 
@@ -71,13 +75,13 @@ so you can cancel mid-sequence.
 // Move the cursor 100 pixels right and down.
 client.Mouse.MoveBy(ctx, 100, 100)
 
-// Type some text.
+// Type text on a backend with Unicode text support.
 client.Keyboard.TypeText(ctx, "hello, world")
 
-// Press Cmd+Tab (Windows/Linux: Ctrl+Tab).
-client.Keyboard.Combo(ctx, makc.KeyLeftControl, makc.KeyTab)
+// Move focus to the previous control in the active app.
+client.Keyboard.Combo(ctx, makc.KeyLeftShift, makc.KeyTab)
 
-// Drag from the current spot to (500, 500), curving like a human hand.
+// Drag to (500, 500) along a reproducible curve.
 client.Mouse.Drag(ctx, makc.ButtonLeft, makc.Point{X: 500, Y: 500},
 	makc.NaturalMovement(40, 250*time.Millisecond, 42))
 ```
@@ -96,27 +100,27 @@ for event := range listener.Events {
 }
 ```
 
-`Listen` is supported on Windows (low-level hooks and Raw Input), Linux
-(evdev), and macOS (CGEventTap). `listener.Stats()` reports delivered/dropped
-counters — bump `ListenOptions.Buffer` if `Dropped` is climbing.
+`Listen` supports Windows hooks and Raw Input, Linux evdev, and macOS
+CGEventTap. `Stats().Dropped` counts events lost to a full Go channel.
+`Overruns()` counts evdev kernel overruns separately. `Listener.Close()`
+requests shutdown, and `Wait()` returns after cleanup and channel closure.
 
 ---
 
 ## Platform setup
 
-Most setup is a one-time permission step. Once granted, `makc.Open()` Just
-Works.
-
 **Windows.** Nothing to install. The library picks `InjectMouseInput` /
 `InjectKeyboardInput` when the running build of `user32.dll` exports them and
 falls back to `SendInput` otherwise. No admin needed for normal injection;
 some elevated targets reject input from non-elevated callers — same as any
-SendInput-based tool.
+SendInput-based tool. Raw Input registration is exclusive per device class
+within a process. Select low-level hooks when your application owns an
+overlapping Raw Input registration.
 
 **macOS.** Add your binary (or your terminal during dev) to **System Settings
 → Privacy & Security → Accessibility**. Without it, `Open()` succeeds but
-injection returns an error pointing you at the missing permission. Listening
-also requires this permission.
+injection returns an error pointing you at the missing permission. For
+listening, grant **Input Monitoring** in the same settings pane.
 
 **Linux (X11).** Either run with access to `/dev/uinput` (uncommon for
 non-root users) or run this once and re-login:
@@ -131,15 +135,20 @@ That installs a udev rule giving members of `input` group write access to
 **Linux (Wayland).** Use the XDG desktop portal backend:
 
 ```go
-client, err := makc.Open(
+client, err := makc.OpenContext(ctx,
     makc.WithMouseXDGPortal(),
     makc.WithKeyboardXDGPortal(),
 )
 ```
 
-The first call shows a one-time GNOME/KDE permission dialog asking the user
-to grant remote-desktop input to your app. Subsequent runs reuse the granted
-session for the lifetime of the `Client`.
+Opening a portal client can show a dialog asking the user to grant pointer or
+keyboard access. The granted session lasts for the lifetime of the client.
+Add `makc.WithPortalAbsolutePointer()` to select one monitor through the
+dialog. With that option, `MoveTo` and `DragFrom` take logical coordinates
+relative to the selected monitor. Use `Capabilities` to check whether the
+portal supplied the monitor size. Use `DragFrom` when you can supply both
+endpoints, since the portal provides no cursor position in that coordinate
+space.
 
 ---
 
@@ -154,6 +163,17 @@ session for the lifetime of the `Client`.
 | Linux | `/dev/uinput` | `WithMouseXDGPortal()` for Wayland |
 
 Symmetric Options exist for keyboard.
+
+| Operation | Windows | macOS | Linux uinput | Linux portal |
+| --- | --- | --- | --- | --- |
+| Relative move and buttons | Yes | Yes | Yes | Pointer grant |
+| Absolute move | Yes | Yes | X11 display | Selected monitor |
+| Unicode text | Yes | Yes | Unavailable | Unavailable |
+| Listen | Hooks / Raw Input | CGEventTap | evdev | evdev with device access |
+
+`client.Capabilities(ctx)` reports what the current client is configured to
+support. Desktop permissions, device access, and the active session can
+still affect an individual call.
 
 A few useful tuning hints:
 
@@ -170,10 +190,9 @@ makc.WithInputTag(0xCAFE)
 
 ---
 
-## Profiles, sequences, and human-like movement
+## Profiles and sequences
 
-`Client.Mouse.Click` is the simple path. For deterministic timing or
-"human-like" curves, use a profile:
+Use profiles for repeatable timing and cursor paths:
 
 ```go
 // One click with a 50ms hold.
@@ -202,6 +221,13 @@ seq := makc.NewInputSequence(
 client.Run(ctx, seq)
 ```
 
+On cancellation or an error, `Run` and paired helpers such as `TapWithHold`
+and `DragFrom` attempt to release the keys and buttons they confirmed
+pressing and still expected to release. Check the returned error for cleanup
+failures. Explicit `Press`, `Release`, and `Inject` calls give you manual
+control. `Client.Close` cancels active operations and listeners before it
+closes the backend.
+
 `Fast`, `Balanced`, and `Careful` presets bundle interval timing for the most
 common cases:
 
@@ -216,12 +242,12 @@ client.Keyboard.TypeTextWithProfile(ctx, "hello", profile.Typing)
 
 Common entry points:
 
-- `makc.Open(opts...)` → `*Client`
+- `makc.Open(opts...)` / `makc.OpenContext(ctx, opts...)` → `*Client`
 - `Client.Mouse.{Move, MoveTo, MoveBy, Click, DoubleClick, Wheel, HWheel, Drag, Position, State, SystemSpeed, Inject}`
 - `Client.Keyboard.{Tap, TapWithHold, Combo, TypeText, ScanTap, State, Inject}`
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`
 - `Client.Run(ctx, sequence)` / `Client.RunSteps(ctx, steps...)`
-- `Client.RuntimeInfo(ctx)` for diagnostics
+- `Client.Capabilities(ctx)` / `Client.RuntimeInfo(ctx)` for diagnostics
 
 Movement / timing primitives:
 
@@ -233,7 +259,7 @@ Movement / timing primitives:
 
 Parsing for CLIs / config:
 
-- `ParseKey("ctrl+shift+a")`, `ParseMouseButton("left")`
+- `ParseKey("leftctrl")`, `ParseMouseButton("left")`
 
 Full reference:
 [pkg.go.dev/github.com/aiwaki/makc](https://pkg.go.dev/github.com/aiwaki/makc).
@@ -263,7 +289,14 @@ go run ./cmd/makc-smoke -capabilities
 go run ./cmd/makc-smoke -inject -dx 1 -dy 1
 ```
 
-Linux portal handshake (no input until you pass `-start`):
+On Wayland, inspect an explicitly selected monitor session with:
+
+```sh
+go run ./cmd/makc-smoke -backend xdgportal -keyboard-backend xdgportal -portal-absolute -capabilities
+```
+
+The Linux portal handshake command can check session setup. Add `-start` to
+show the permission dialog:
 
 ```sh
 go run ./cmd/makc-portal-handshake
@@ -276,20 +309,12 @@ each script.
 
 ---
 
-## A note on detection-evasion
+## Responsible use
 
-`makc` deliberately does **not** scrub the operating system's "this event was
-injected" markers (`LLMHF_INJECTED` on Windows,
-`kCGEventSourceUnixProcessID` on macOS) before forwarding to other hooks
-installed in the system. Those flags exist so accessibility software, security
-tools, and yes — anti-cheat — can distinguish synthetic from real input.
-Stripping them out of shared kernel structures to fool other software is out
-of scope.
-
-What `makc` does provide: `WithInputTag` so *your own* listener can identify
-*your own* injection, plus `Listener.NormalizeOwnInjected` to clear the flags
-on events you produced before your code sees them. That's a callback-private
-operation; the kernel struct stays intact.
+Run automation only in sessions and applications you are authorized to
+control. Synthetic input can reach the focused application, including when
+focus changes mid-sequence. Use a dedicated test window and avoid collecting
+sensitive keystrokes or sharing listener logs that contain them.
 
 ---
 

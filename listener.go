@@ -52,6 +52,9 @@ const (
 
 	// ListenBackendEvdev reads Linux /dev/input/event* devices.
 	ListenBackendEvdev
+
+	// ListenBackendCGEventTap uses the macOS session event tap.
+	ListenBackendCGEventTap
 )
 
 func (b ListenBackend) String() string {
@@ -64,6 +67,8 @@ func (b ListenBackend) String() string {
 		return "rawinput"
 	case ListenBackendEvdev:
 		return "evdev"
+	case ListenBackendCGEventTap:
+		return "cgeventtap"
 	default:
 		return "unknown"
 	}
@@ -179,6 +184,17 @@ func newListener(events <-chan InputEvent, done <-chan error, cancel context.Can
 	}
 }
 
+// startListenerJob publishes completion after the runner's deferred cleanup.
+func startListenerJob(run func(chan<- error)) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		result := make(chan error, 1)
+		run(result)
+		done <- <-result
+	}()
+	return done
+}
+
 // ListenerStats reports counters maintained by an active or finished listener.
 type ListenerStats struct {
 	// Delivered is the number of events successfully sent on Events since
@@ -196,6 +212,7 @@ type ListenerStats struct {
 type listenerStats struct {
 	delivered atomic.Uint64
 	dropped   atomic.Uint64
+	overruns  atomic.Uint64
 }
 
 func newListenerStats() *listenerStats {
@@ -212,6 +229,15 @@ func (l *Listener) Stats() ListenerStats {
 		Delivered: l.stats.delivered.Load(),
 		Dropped:   l.stats.dropped.Load(),
 	}
+}
+
+// Overruns counts evdev kernel queue overruns. Other listener backends
+// return zero. Stats().Dropped counts full Go channel buffers separately.
+func (l *Listener) Overruns() uint64 {
+	if l == nil || l.stats == nil {
+		return 0
+	}
+	return l.stats.overruns.Load()
 }
 
 // Close requests listener shutdown.
@@ -246,15 +272,40 @@ func (l *Listener) Wait() error {
 
 // Listen starts an input listener.
 func (c *Client) Listen(ctx context.Context, opts ListenOptions) (*Listener, error) {
-	if err := c.ensureReady(ctx); err != nil {
+	release, err := c.acquireBackend(ctx)
+	if err != nil {
 		return nil, err
 	}
-	ctx = contextOrBackground(ctx)
+	defer release()
 	opts = normalizeListenOptions(opts)
 	if err := validateListenOptions(opts); err != nil {
 		return nil, err
 	}
-	return c.backend.ListenInput(ctx, opts)
+	ctx, stop := c.operationContext(ctx)
+	listener, err := c.backend.ListenInput(ctx, opts)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	if err := c.ensureReady(ctx); err != nil {
+		stop()
+		listener.Close()
+		return nil, joinError(err, listener.Wait())
+	}
+	c.listenMu.Lock()
+	if c.listeners == nil {
+		c.listeners = make(map[*Listener]struct{})
+	}
+	c.listeners[listener] = struct{}{}
+	c.listenMu.Unlock()
+	go func() {
+		listener.Wait()
+		stop()
+		c.listenMu.Lock()
+		delete(c.listeners, listener)
+		c.listenMu.Unlock()
+	}()
+	return listener, nil
 }
 
 func normalizeListenOptions(opts ListenOptions) ListenOptions {

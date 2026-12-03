@@ -20,9 +20,11 @@ func (k *Keyboard) InjectionBackend() KeyboardInjectionBackend {
 
 // State returns the current state of a key.
 func (k *Keyboard) State(ctx context.Context, key Key) (State, error) {
-	if err := k.ensureReady(ctx); err != nil {
+	release, err := k.acquireBackend(ctx)
+	if err != nil {
 		return Up, err
 	}
+	defer release()
 	return k.client.backend.KeyState(ctx, key)
 }
 
@@ -44,18 +46,18 @@ func (k *Keyboard) Release(ctx context.Context, key Key) error {
 
 // Tap injects a key-down followed by a key-up event.
 func (k *Keyboard) Tap(ctx context.Context, key Key) error {
-	return k.Inject(ctx, KeyTapEvents(key)...)
+	return k.runPaired(ctx, KeyTapEvents(key)...)
 }
 
 // TapWithHold injects a key-down event, waits for hold, and then injects a
 // key-up event.
 func (k *Keyboard) TapWithHold(ctx context.Context, key Key, hold time.Duration) error {
-	return k.Inject(ctx, KeyTapEventsWithHold(key, hold)...)
+	return k.runPaired(ctx, KeyTapEventsWithHold(key, hold)...)
 }
 
 // Combo presses keys in order and releases them in reverse order.
 func (k *Keyboard) Combo(ctx context.Context, keys ...Key) error {
-	return k.Inject(ctx, ComboEvents(keys...)...)
+	return k.runPaired(ctx, ComboEvents(keys...)...)
 }
 
 // TypeText injects Unicode text. It does not depend on the active keyboard
@@ -82,7 +84,7 @@ func (k *Keyboard) ScanRelease(ctx context.Context, scanCode uint16, extended bo
 
 // ScanTap injects scan-code key-down and key-up events.
 func (k *Keyboard) ScanTap(ctx context.Context, scanCode uint16, extended bool) error {
-	return k.Inject(ctx,
+	return k.runPaired(ctx,
 		ScanCodeEvent(scanCode, Down, extended),
 		ScanCodeEvent(scanCode, Up, extended),
 	)
@@ -91,44 +93,26 @@ func (k *Keyboard) ScanTap(ctx context.Context, scanCode uint16, extended bool) 
 // Inject sends keyboard events. Consecutive non-pause events are sent as one
 // backend batch; pause events flush the current batch and then sleep.
 func (k *Keyboard) Inject(ctx context.Context, events ...KeyboardEvent) error {
-	if err := k.ensureReady(ctx); err != nil {
-		return err
-	}
-
-	batch := make([]KeyboardEvent, 0, len(events))
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		err := k.client.backend.InjectKeyboard(ctx, batch)
-		batch = batch[:0]
-		return err
-	}
-
-	for _, event := range events {
-		if err := validateKeyboardEvent(event); err != nil {
-			return err
-		}
-		if event.Kind != KeyboardEventPause {
-			batch = append(batch, event)
-			continue
-		}
-		if err := flush(); err != nil {
-			return err
-		}
-		if err := sleepContext(ctx, event.Duration); err != nil {
-			return err
-		}
-	}
-
-	return flush()
-}
-
-func (k *Keyboard) ensureReady(ctx context.Context) error {
 	if k == nil {
 		return ErrClosed
 	}
-	return k.client.ensureReady(ctx)
+	return k.client.withInput(ctx, func(ctx context.Context) error {
+		return sendBatches(ctx, events, validateKeyboardEvent, keyboardPause, k.client.backend.InjectKeyboard, nil)
+	})
+}
+
+func (k *Keyboard) runPaired(ctx context.Context, events ...KeyboardEvent) error {
+	if k == nil {
+		return ErrClosed
+	}
+	return k.client.Run(ctx, InputSequence{Steps: []InputStep{{Kind: InputStepKeyboard, Keyboard: events}}})
+}
+
+func (k *Keyboard) acquireBackend(ctx context.Context) (func(), error) {
+	if k == nil {
+		return nil, ErrClosed
+	}
+	return k.client.acquireBackend(ctx)
 }
 
 func validateKeyboardEvent(event KeyboardEvent) error {

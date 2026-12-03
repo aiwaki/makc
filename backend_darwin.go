@@ -72,7 +72,7 @@ type darwinBackend struct {
 	activeListener      atomic.Bool
 }
 
-func newSystemBackend(cfg config) (systemBackend, error) {
+func newSystemBackend(_ context.Context, cfg config) (systemBackend, error) {
 	api, err := newDarwinAPI()
 	if err != nil {
 		return nil, err
@@ -137,6 +137,14 @@ func (b *darwinBackend) MouseInjection() MouseInjectionBackend {
 	return b.mouseInjection
 }
 
+func (b *darwinBackend) capabilities() Capabilities {
+	return Capabilities{
+		RelativeMove: true, AbsoluteMove: true, MouseButtons: true, KeyInput: true,
+		CursorPosition: true, ScreenSize: true, UnicodeText: true,
+		ListenBackends: []ListenBackend{ListenBackendCGEventTap},
+	}
+}
+
 func (b *darwinBackend) KeyboardInjection() KeyboardInjectionBackend {
 	return b.keyboardInjection
 }
@@ -196,7 +204,7 @@ func (b *darwinBackend) SetMouseButton(ctx context.Context, button MouseButton, 
 	return b.InjectMouse(ctx, []MouseEvent{MouseButtonEvent(button, state)})
 }
 
-func (b *darwinBackend) InjectMouse(ctx context.Context, events []MouseEvent) error {
+func (b *darwinBackend) InjectMouse(ctx context.Context, events []MouseEvent) (err error) {
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
@@ -210,7 +218,10 @@ func (b *darwinBackend) InjectMouse(ctx context.Context, events []MouseEvent) er
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	for _, event := range events {
+	var confirmed int
+	defer func() { err = batchProgress(confirmed, err) }()
+	for i, event := range events {
+		confirmed = i
 		if err := checkContext(ctx); err != nil {
 			return err
 		}
@@ -256,7 +267,7 @@ func (b *darwinBackend) SetKey(ctx context.Context, key Key, state State) error 
 	return b.InjectKeyboard(ctx, []KeyboardEvent{KeyEvent(key, state)})
 }
 
-func (b *darwinBackend) InjectKeyboard(ctx context.Context, events []KeyboardEvent) error {
+func (b *darwinBackend) InjectKeyboard(ctx context.Context, events []KeyboardEvent) (err error) {
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
@@ -267,7 +278,10 @@ func (b *darwinBackend) InjectKeyboard(ctx context.Context, events []KeyboardEve
 		return err
 	}
 
-	for _, event := range events {
+	var confirmed int
+	defer func() { err = batchProgress(confirmed, err) }()
+	for i, event := range events {
+		confirmed = i
 		if err := checkContext(ctx); err != nil {
 			return err
 		}

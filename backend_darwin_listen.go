@@ -86,7 +86,6 @@ type darwinListenAPI struct {
 	cfRunLoopAddSource            func(uintptr, uintptr, uintptr)
 	cfRunLoopRemoveSource         func(uintptr, uintptr, uintptr)
 	cfRunLoopRunInMode            func(uintptr, float64, bool) int32
-	cfRunLoopStop                 func(uintptr)
 
 	// commonModesRef is the CFString "kCFRunLoopCommonModes". Used with
 	// CFRunLoopAddSource/CFRunLoopRemoveSource: a source registered in
@@ -145,7 +144,6 @@ func (b *darwinBackend) ensureListenAPI() error {
 			{coreFoundation, &la.cfRunLoopAddSource, "CFRunLoopAddSource"},
 			{coreFoundation, &la.cfRunLoopRemoveSource, "CFRunLoopRemoveSource"},
 			{coreFoundation, &la.cfRunLoopRunInMode, "CFRunLoopRunInMode"},
-			{coreFoundation, &la.cfRunLoopStop, "CFRunLoopStop"},
 		}
 		for _, bind := range bindings {
 			proc, err := purego.Dlsym(bind.handle, bind.name)
@@ -188,7 +186,7 @@ func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*L
 		return nil, err
 	}
 	switch opts.Backend {
-	case ListenBackendAuto, ListenBackendLowLevelHook:
+	case ListenBackendAuto, ListenBackendLowLevelHook, ListenBackendCGEventTap:
 		// Treat hook as the macOS-equivalent name for the event tap.
 	case ListenBackendRawInput:
 		return nil, unsupported("raw input listening is only available on Windows")
@@ -204,23 +202,24 @@ func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*L
 
 	ctx, cancel := context.WithCancel(ctx)
 	events := make(chan InputEvent, opts.Buffer)
-	done := make(chan error, 1)
 	ready := make(chan error, 1)
 	stats := newListenerStats()
 
-	go b.runEventTapListener(ctx, opts, stats, events, ready, done)
+	done := startListenerJob(func(result chan<- error) {
+		b.runEventTapListener(ctx, opts, stats, events, ready, result)
+	})
 
 	select {
 	case err := <-ready:
 		if err != nil {
 			cancel()
-			b.activeListener.Store(false)
+			<-done
 			return nil, err
 		}
 		return newListener(events, done, cancel, stats), nil
 	case <-ctx.Done():
 		cancel()
-		b.activeListener.Store(false)
+		<-done
 		return nil, ctx.Err()
 	}
 }
@@ -320,24 +319,13 @@ func (b *darwinBackend) runEventTapListener(ctx context.Context, opts ListenOpti
 		b.api.cfRelease(tapPort)
 	}
 
-	go func() {
-		<-ctx.Done()
-		api.cfRunLoopStop(runLoop)
-	}()
-
 	ready <- nil
 
-	// Run the loop in short slices so context cancellation propagates
-	// even if no events arrive — CFRunLoopStop only takes effect at the
-	// end of the current cycle, and a tap with no traffic blocks
-	// indefinitely otherwise.
+	// Bounded slices keep cancellation responsive when the tap is idle.
 	const slice = 0.25 // seconds
-	for {
+	for ctx.Err() == nil {
 		result := api.cfRunLoopRunInMode(api.defaultModeRef, slice, false)
 		if result == cfRunLoopRunStopped || result == cfRunLoopRunFinished {
-			break
-		}
-		if ctx.Err() != nil {
 			break
 		}
 	}
@@ -546,9 +534,12 @@ func darwinKeyFromScanCode(code uint16) Key {
 	if m == nil {
 		built := make(map[uint16]Key, len(darwinKeyCodes))
 		for k, v := range darwinKeyCodes {
-			if _, exists := built[v]; !exists {
-				built[v] = k
+			switch k {
+			case KeyShift, KeyAlt, KeyControl:
+				// Reports use the sided key for the shared native code.
+				continue
 			}
+			built[v] = k
 		}
 		darwinKeysByScanCode.Store(&built)
 		m = &built

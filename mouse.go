@@ -20,17 +20,22 @@ func (m *Mouse) InjectionBackend() MouseInjectionBackend {
 
 // Position returns the current cursor position.
 func (m *Mouse) Position(ctx context.Context) (Point, error) {
-	if err := m.ensureReady(ctx); err != nil {
+	release, err := m.acquireBackend(ctx)
+	if err != nil {
 		return Point{}, err
 	}
+	defer release()
 	return m.client.backend.CursorPos(ctx)
 }
 
-// ScreenSize returns the primary screen size in pixels.
+// ScreenSize returns the primary screen size in pixels, or the selected
+// portal monitor's size in logical units.
 func (m *Mouse) ScreenSize(ctx context.Context) (Point, error) {
-	if err := m.ensureReady(ctx); err != nil {
+	release, err := m.acquireBackend(ctx)
+	if err != nil {
 		return Point{}, err
 	}
+	defer release()
 	return m.client.backend.ScreenSize(ctx)
 }
 
@@ -39,17 +44,21 @@ func (m *Mouse) ScreenSize(ctx context.Context) (Point, error) {
 // from 1 to 20 with 10 being the default. macOS and Linux return
 // ErrUnsupported.
 func (m *Mouse) SystemSpeed(ctx context.Context) (int, error) {
-	if err := m.ensureReady(ctx); err != nil {
+	release, err := m.acquireBackend(ctx)
+	if err != nil {
 		return 0, err
 	}
+	defer release()
 	return m.client.backend.MouseSystemSpeed(ctx)
 }
 
 // State returns the current state of a mouse button.
 func (m *Mouse) State(ctx context.Context, button MouseButton) (State, error) {
-	if err := m.ensureReady(ctx); err != nil {
+	release, err := m.acquireBackend(ctx)
+	if err != nil {
 		return Up, err
 	}
+	defer release()
 	return m.client.backend.MouseButtonState(ctx, button)
 }
 
@@ -64,7 +73,8 @@ func (m *Mouse) Move(ctx context.Context, move MouseMove) error {
 	return m.Inject(ctx, MouseMoveEvent(move))
 }
 
-// MoveTo moves the cursor to an absolute screen coordinate.
+// MoveTo moves the cursor to an absolute screen coordinate. For a selected
+// portal monitor, the coordinates are logical units relative to that monitor.
 func (m *Mouse) MoveTo(ctx context.Context, x, y int) error {
 	return m.Move(ctx, Abs(x, y))
 }
@@ -86,7 +96,7 @@ func (m *Mouse) Release(ctx context.Context, button MouseButton) error {
 
 // Click injects a button-down followed by a button-up event.
 func (m *Mouse) Click(ctx context.Context, button MouseButton) error {
-	return m.Inject(ctx,
+	return m.runPaired(ctx,
 		MouseButtonEvent(button, Down),
 		MouseButtonEvent(button, Up),
 	)
@@ -95,7 +105,7 @@ func (m *Mouse) Click(ctx context.Context, button MouseButton) error {
 // ClickWithProfile injects one or more clicks using explicit hold and
 // between-click timing.
 func (m *Mouse) ClickWithProfile(ctx context.Context, button MouseButton, profile ClickProfile) error {
-	return m.Inject(ctx, profile.Events(button)...)
+	return m.runPaired(ctx, profile.Events(button)...)
 }
 
 // DoubleClick injects two clicks with a fixed interval between them.
@@ -116,37 +126,19 @@ func (m *Mouse) HWheel(ctx context.Context, detents int) error {
 // Inject sends mouse events. Consecutive non-pause events are sent as one
 // backend batch; pause events flush the current batch and then sleep.
 func (m *Mouse) Inject(ctx context.Context, events ...MouseEvent) error {
-	if err := m.ensureReady(ctx); err != nil {
-		return err
+	if m == nil {
+		return ErrClosed
 	}
+	return m.client.withInput(ctx, func(ctx context.Context) error {
+		return sendBatches(ctx, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
+	})
+}
 
-	batch := make([]MouseEvent, 0, len(events))
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		err := m.client.backend.InjectMouse(ctx, batch)
-		batch = batch[:0]
-		return err
+func (m *Mouse) runPaired(ctx context.Context, events ...MouseEvent) error {
+	if m == nil {
+		return ErrClosed
 	}
-
-	for _, event := range events {
-		if err := validateMouseEvent(event); err != nil {
-			return err
-		}
-		if event.Kind != MouseEventPause {
-			batch = append(batch, event)
-			continue
-		}
-		if err := flush(); err != nil {
-			return err
-		}
-		if err := sleepContext(ctx, event.Duration); err != nil {
-			return err
-		}
-	}
-
-	return flush()
+	return m.client.Run(ctx, InputSequence{Steps: []InputStep{{Kind: InputStepMouse, Mouse: events}}})
 }
 
 // MoveToProfile moves to a point using a deterministic movement profile.
@@ -177,7 +169,7 @@ func (m *Mouse) DragFrom(ctx context.Context, button MouseButton, from, to Point
 	}
 	events = append(events, profile.Events(from, to)...)
 	events = append(events, MouseButtonEvent(button, Up))
-	return m.Inject(ctx, events...)
+	return m.runPaired(ctx, events...)
 }
 
 // DragBy drags by a relative delta from the current cursor position.
@@ -190,11 +182,11 @@ func (m *Mouse) DragBy(ctx context.Context, button MouseButton, dx, dy int, prof
 	return m.DragFrom(ctx, button, from, to, profile)
 }
 
-func (m *Mouse) ensureReady(ctx context.Context) error {
+func (m *Mouse) acquireBackend(ctx context.Context) (func(), error) {
 	if m == nil {
-		return ErrClosed
+		return nil, ErrClosed
 	}
-	return m.client.ensureReady(ctx)
+	return m.client.acquireBackend(ctx)
 }
 
 func validateMouseEvent(event MouseEvent) error {

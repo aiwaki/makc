@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+
 jobs:
   test:
     name: Go
@@ -22,12 +25,12 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.23.x'
           cache: true
 
       - name: Check formatting
         run: |
-          files="$(gofmt -l $(find . -name '*.go' -not -path './.git/*' -not -path './dist/*' | sort))"
+          files="$(git ls-files -z -- '*.go' | xargs -0 gofmt -l)"
           if [ -n "$files" ]; then
             echo "$files"
             exit 1
@@ -66,3 +69,21 @@ jobs:
 
       - name: Linux ARM64 vet
         run: GOOS=linux GOARCH=arm64 go vet ./...
+
+  native:
+    name: Native tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go test -race -mod=readonly ./...
+        if: runner.os != 'Windows'
+      - run: go test -mod=readonly ./...
+        if: runner.os == 'Windows'
+      - run: go vet -mod=readonly ./...

@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.3.0] - Unreleased
+
+- Added `OpenContext` and `Client.Capabilities` for cancellable startup and
+  capability reporting.
+- Added opt-in absolute Wayland pointer support for a monitor selected through
+  the desktop portal.
+- Paired gestures and sequences attempt to release confirmed holds on failure.
+  Closing a client stops operations and waits for listener cleanup.
+- Fixed Windows Raw Input ownership conflicts and absolute coordinate bounds.
+- Standardized macOS listener reports for left-side modifier keys.
+- Added evdev overrun recovery and the `Listener.Overruns` counter.
+- Fixed overflow at the largest supported delay range and expanded native CI.
+
 ## [0.2.0] - 2026-05-15
 
 Quality pass: cross-platform correctness, performance, and a new Wayland

@@ -21,7 +21,8 @@ const (
 	linuxKeyMax       = 0x2ff
 	linuxKeyBitsLen   = linuxKeyMax/8 + 1
 
-	linuxEvMax = 0x1f
+	linuxEvMax      = 0x1f
+	linuxSynDropped = 3
 
 	evIOCGNameNR = 0x06
 	evIOCGKeyNR  = 0x18
@@ -36,6 +37,8 @@ type linuxEvdevDevice struct {
 	relY   int32
 	wheel  int32
 	hwheel int32
+	keys   [linuxKeyBitsLen]byte
+	desync bool
 }
 
 // evdevKeyState answers a key/button state query using a cached set of
@@ -93,9 +96,10 @@ func linuxListenEvdev(ctx context.Context, opts ListenOptions) (*Listener, error
 	}
 
 	events := make(chan InputEvent, opts.Buffer)
-	done := make(chan error, 1)
 	stats := newListenerStats()
-	go runLinuxEvdevListener(ctx, opts, stats, devices, events, done)
+	done := startListenerJob(func(result chan<- error) {
+		runLinuxEvdevListener(ctx, opts, stats, devices, events, result)
+	})
 
 	return newListener(events, done, cancel, stats), nil
 }
@@ -184,19 +188,23 @@ func linuxEvdevName(fd int) (string, error) {
 }
 
 func linuxEvdevKeyDown(fd int, code uint16) (bool, error) {
+	bits, err := linuxEvdevReadKeys(fd)
+	return bitSet(bits[:], code), err
+}
+
+func linuxEvdevReadKeys(fd int) ([linuxKeyBitsLen]byte, error) {
 	var bits [linuxKeyBitsLen]byte
-	if err := linuxIoctl(fd, evIOCGKey(uintptr(len(bits))), uintptr(unsafe.Pointer(&bits[0]))); err != nil {
-		return false, err
-	}
-	return bitSet(bits[:], code), nil
+	err := linuxIoctl(fd, evIOCGKey(uintptr(len(bits))), uintptr(unsafe.Pointer(&bits[0])))
+	return bits, err
 }
 
 func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *listenerStats, devices []*linuxEvdevDevice, events chan<- InputEvent, done chan<- error) {
 	defer close(events)
-	defer closeLinuxEvdevDevices(devices)
+	defer func() { closeLinuxEvdevDevices(devices) }()
 
 	pollFds := make([]unix.PollFd, len(devices))
 	for i, device := range devices {
+		device.keys, _ = linuxEvdevReadKeys(device.fd)
 		pollFds[i] = unix.PollFd{
 			Fd:     int32(device.fd),
 			Events: unix.POLLIN | unix.POLLERR | unix.POLLHUP,
@@ -228,18 +236,21 @@ func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *liste
 			if revents == 0 {
 				continue
 			}
-			if revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+			var readErr error
+			if revents&unix.POLLIN != 0 && revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) == 0 {
+				readErr = readLinuxEvdevEvents(ctx, devices[i], opts, stats, events)
+			}
+			if revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 ||
+				errors.Is(readErr, io.EOF) || errors.Is(readErr, unix.ENODEV) || errors.Is(readErr, unix.ENXIO) {
 				_ = unix.Close(devices[i].fd)
+				devices[i].fd = -1
 				devices = append(devices[:i], devices[i+1:]...)
 				pollFds = append(pollFds[:i], pollFds[i+1:]...)
 				i--
 				continue
 			}
-			if revents&unix.POLLIN == 0 {
-				continue
-			}
-			if err := readLinuxEvdevEvents(devices[i], opts, stats, events); err != nil {
-				done <- err
+			if readErr != nil {
+				done <- fmt.Errorf("makc: read Linux evdev device %s: %w", devices[i].path, readErr)
 				return
 			}
 		}
@@ -256,20 +267,58 @@ func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *liste
 	done <- errors.New("makc: every evdev device disconnected; reopen the client to recover")
 }
 
-func readLinuxEvdevEvents(device *linuxEvdevDevice, opts ListenOptions, stats *listenerStats, out chan<- InputEvent) error {
-	for {
+func readLinuxEvdevEvents(ctx context.Context, device *linuxEvdevDevice, opts ListenOptions, stats *listenerStats, out chan<- InputEvent) error {
+	for ctx.Err() == nil {
 		event, err := readLinuxInputEvent(device.fd)
 		if err != nil {
 			if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
 				return nil
 			}
-			if errors.Is(err, io.EOF) || errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENXIO) {
-				return nil
+			if errors.Is(err, unix.EINTR) {
+				continue
 			}
-			return fmt.Errorf("makc: read Linux evdev device %s: %w", device.path, err)
+			return err
 		}
-		linuxEvdevEvent(device, event, opts, stats, out)
+		if err := processEvdevEvent(device, event, opts, stats, out, linuxEvdevReadKeys); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func processEvdevEvent(device *linuxEvdevDevice, ev linuxInputEvent, opts ListenOptions, stats *listenerStats,
+	out chan<- InputEvent, readKeys func(int) ([linuxKeyBitsLen]byte, error)) error {
+	if ev.Type == linuxEvSyn && ev.Code == linuxSynDropped {
+		stats.overruns.Add(1)
+		device.desync = true
+		device.relX, device.relY, device.wheel, device.hwheel = 0, 0, 0, 0
+		return nil
+	}
+	if !device.desync {
+		linuxEvdevEvent(device, ev, opts, stats, out)
+		return nil
+	}
+	if ev.Type != linuxEvSyn || ev.Code != linuxSynReport {
+		return nil
+	}
+
+	current, err := readKeys(device.fd)
+	if err != nil {
+		return fmt.Errorf("resynchronize evdev keys: %w", err)
+	}
+	device.desync = false
+	for code := uint16(0); code <= linuxKeyMax; code++ {
+		down := bitSet(current[:], code)
+		if down != bitSet(device.keys[:], code) {
+			var value int32
+			if down {
+				value = 1
+			}
+			linuxEvdevEvent(device, linuxInputEvent{Time: ev.Time, Type: linuxEvKey, Code: code, Value: value}, opts, stats, out)
+		}
+	}
+	device.keys = current
+	return nil
 }
 
 func readLinuxInputEvent(fd int) (linuxInputEvent, error) {
@@ -310,6 +359,14 @@ func linuxEvdevEvent(device *linuxEvdevDevice, ev linuxInputEvent, opts ListenOp
 			device.hwheel += ev.Value
 		}
 	case linuxEvKey:
+		if ev.Code <= linuxKeyMax {
+			bit := byte(1 << (ev.Code % 8))
+			if ev.Value == 0 {
+				device.keys[ev.Code/8] &^= bit
+			} else {
+				device.keys[ev.Code/8] |= bit
+			}
+		}
 		state := Down
 		if ev.Value == 0 {
 			state = Up

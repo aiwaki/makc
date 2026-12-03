@@ -4,7 +4,113 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
+
+type lifecycleListenBackend struct {
+	sequenceTestBackend
+	listen func(context.Context) (*Listener, error)
+	close  func() error
+}
+
+func (b *lifecycleListenBackend) ListenInput(ctx context.Context, _ ListenOptions) (*Listener, error) {
+	return b.listen(ctx)
+}
+
+func (b *lifecycleListenBackend) Close() error { return b.close() }
+
+func TestCloseStopsListenerAndClosesEvents(t *testing.T) {
+	events := make(chan InputEvent)
+	stopped := make(chan struct{})
+	b := &lifecycleListenBackend{
+		listen: func(ctx context.Context) (*Listener, error) {
+			ctx, cancel := context.WithCancel(ctx)
+			done := startListenerJob(func(result chan<- error) {
+				defer close(stopped)
+				defer close(events)
+				<-ctx.Done()
+				result <- nil
+			})
+			return newListener(events, done, cancel, nil), nil
+		},
+		close: func() error {
+			select {
+			case <-stopped:
+				return nil
+			default:
+				return errors.New("backend closed before listener cleanup")
+			}
+		},
+	}
+	c := managedTestClient(b)
+	l, err := c.Listen(context.Background(), ListenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- c.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked")
+	}
+	if _, ok := <-l.Events; ok {
+		t.Fatal("Events is still open")
+	}
+	for range 2 {
+		if err := l.Wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCloseCancelsListenerStartup(t *testing.T) {
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	b := &lifecycleListenBackend{
+		listen: func(ctx context.Context) (*Listener, error) {
+			close(started)
+			<-ctx.Done()
+			close(stopped)
+			return nil, ctx.Err()
+		},
+		close: func() error {
+			select {
+			case <-stopped:
+				return nil
+			default:
+				return errors.New("backend closed during listener startup")
+			}
+		},
+	}
+	c := managedTestClient(b)
+	listenDone := make(chan error, 1)
+	go func() {
+		_, err := c.Listen(context.Background(), ListenOptions{})
+		listenDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Listen did not start")
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- c.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked during listener startup")
+	}
+	if err := <-listenDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Listen returned %v", err)
+	}
+}
 
 func TestNormalizeListenOptions(t *testing.T) {
 	opts := normalizeListenOptions(ListenOptions{})

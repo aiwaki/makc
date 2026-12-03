@@ -1,10 +1,21 @@
 package makc
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
 )
+
+func TestIntervalFullDurationRange(t *testing.T) {
+	p := VariableInterval(0, time.Duration(math.MaxInt64), 42)
+	a, b := p.Durations(16), p.Durations(16)
+	for i, value := range a {
+		if value < 0 || value != b[i] {
+			t.Fatalf("duration %d differs or is negative: %v, %v", i, value, b[i])
+		}
+	}
+}
 
 func TestFixedIntervalDurations(t *testing.T) {
 	got := FixedInterval(12 * time.Millisecond).Durations(3)

@@ -64,8 +64,8 @@ type winBackend struct {
 	inputTag          uintptr
 	mouseMotionFlags  MouseMotionFlag
 
-	// Singleton callbacks for low-level hooks and the raw-input window
-	// procedure. windows.NewCallback allocates a thunk slot from a small
+	// Singleton callbacks for low-level hooks. windows.NewCallback
+	// allocates a thunk slot from a small
 	// global table (~2000 entries) that is never released. Allocating new
 	// slots per Listen call guarantees an eventual exhaustion panic on a
 	// long-running process. We register each callback at most once for
@@ -75,11 +75,9 @@ type winBackend struct {
 	hookCallbacksOnce sync.Once
 	mouseHookCallback uintptr
 	kbdHookCallback   uintptr
-	wndProcCallback   uintptr
 
 	activeMouseEmitter atomic.Pointer[hookEmitter]
 	activeKbdEmitter   atomic.Pointer[hookEmitter]
-	activeRawEmitter   atomic.Pointer[hookEmitter]
 
 	// cachedCursor is the most recent cursor position observed by an
 	// active mouse hook listener. Populated by the LL mouse hook on
@@ -88,14 +86,6 @@ type winBackend struct {
 	// a listener is keeping the cache fresh. Cleared on listener stop
 	// to prevent stale reads.
 	cachedCursor atomic.Pointer[Point]
-
-	// Raw-input window class is registered lazily once per backend and
-	// torn down in Close. Each Listen call creates its own ephemeral
-	// window of this class.
-	rawClassOnce sync.Once
-	rawClassErr  error
-	rawClassName *uint16
-	rawClassAtom uint16
 }
 
 // hookEmitter is the per-Listen receiver wired into the singleton hook
@@ -106,7 +96,7 @@ type hookEmitter struct {
 	emit func(InputEvent)
 }
 
-func newSystemBackend(cfg config) (systemBackend, error) {
+func newSystemBackend(_ context.Context, cfg config) (systemBackend, error) {
 	api, err := newWinAPI()
 	if err != nil {
 		return nil, err
@@ -164,15 +154,15 @@ func newSystemBackend(cfg config) (systemBackend, error) {
 }
 
 func (b *winBackend) Close() error {
-	if b == nil {
-		return nil
-	}
-	if b.rawClassName != nil && b.rawClassAtom != 0 {
-		b.api.unregisterClass(b.rawClassName, 0)
-		b.rawClassName = nil
-		b.rawClassAtom = 0
-	}
 	return nil
+}
+
+func (b *winBackend) capabilities() Capabilities {
+	return Capabilities{
+		RelativeMove: true, AbsoluteMove: true, MouseButtons: true, KeyInput: true,
+		CursorPosition: true, ScreenSize: true, UnicodeText: true, PointerSpeed: true,
+		ListenBackends: []ListenBackend{ListenBackendLowLevelHook, ListenBackendRawInput},
+	}
 }
 
 func (b *winBackend) MouseInjection() MouseInjectionBackend {
@@ -405,7 +395,30 @@ func (b *winBackend) sendInputKeyboardEvents(events []KeyboardEvent) error {
 	for _, ki := range keyboardInputs {
 		inputs = append(inputs, keyboardSendInput(ki))
 	}
-	return b.sendInputs(inputs)
+	sent, err := b.sendInputs(inputs)
+	if err == nil || sent == 0 {
+		return err
+	}
+	return batchProgress(confirmedKeyboardEvents(events, sent), err)
+}
+
+func confirmedKeyboardEvents(events []KeyboardEvent, remaining int) int {
+	for i, event := range events {
+		if event.Kind != KeyboardEventText {
+			remaining--
+		} else {
+			for _, r := range event.Text {
+				remaining -= 2
+				if r > 0xffff {
+					remaining -= 2
+				}
+			}
+		}
+		if remaining < 0 {
+			return i
+		}
+	}
+	return len(events)
 }
 
 func keyboardSendInput(ki keyboardInput) input {
@@ -448,21 +461,22 @@ func (b *winBackend) sendInputMouseEvents(events []MouseEvent) error {
 			},
 		})
 	}
-	return b.sendInputs(inputs)
+	sent, err := b.sendInputs(inputs)
+	return batchProgress(sent, err)
 }
 
-func (b *winBackend) sendInputs(inputs []input) error {
+func (b *winBackend) sendInputs(inputs []input) (int, error) {
 	if len(inputs) == 0 {
-		return nil
+		return 0, nil
 	}
-	_, err := b.api.sendInput(uint32(len(inputs)), unsafe.Pointer(&inputs[0]), int32(unsafe.Sizeof(input{})))
-	return err
+	sent, err := b.api.sendInput(uint32(len(inputs)), unsafe.Pointer(&inputs[0]), int32(unsafe.Sizeof(input{})))
+	return int(sent), err
 }
 
 func (b *winBackend) mouseEventInput(event MouseEvent, extraInfo uintptr) (injectedMouseInput, error) {
 	switch event.Kind {
 	case MouseEventMove:
-		return b.mouseMoveInput(event.Move, extraInfo), nil
+		return b.mouseMoveInput(event.Move, extraInfo)
 	case MouseEventButton:
 		flags, data, err := mouseButtonFlags(event.Button, event.State)
 		if err != nil {
@@ -490,7 +504,7 @@ func (b *winBackend) mouseEventInput(event MouseEvent, extraInfo uintptr) (injec
 	}
 }
 
-func (b *winBackend) mouseMoveInput(move MouseMove, extraInfo uintptr) injectedMouseInput {
+func (b *winBackend) mouseMoveInput(move MouseMove, extraInfo uintptr) (injectedMouseInput, error) {
 	dx := int32(move.X)
 	dy := int32(move.Y)
 	flags := uint32(mouseeventfMove)
@@ -512,11 +526,18 @@ func (b *winBackend) mouseMoveInput(move MouseMove, extraInfo uintptr) injectedM
 			originY := b.api.getSystemMetrics(smYVirtualScreen)
 			width := b.api.getSystemMetrics(smCXVirtualScreen)
 			height := b.api.getSystemMetrics(smCYVirtualScreen)
-			dx = absoluteMouseCoordinate(dx-originX, width)
-			dy = absoluteMouseCoordinate(dy-originY, height)
+			if width <= 0 || height <= 0 {
+				return injectedMouseInput{}, errors.New("makc: invalid virtual desktop size")
+			}
+			dx = absoluteMouseCoordinate(move.X, originX, width)
+			dy = absoluteMouseCoordinate(move.Y, originY, height)
 		} else {
-			dx = absoluteMouseCoordinate(dx, b.api.getSystemMetrics(smCXScreen))
-			dy = absoluteMouseCoordinate(dy, b.api.getSystemMetrics(smCYScreen))
+			width, height := b.api.getSystemMetrics(smCXScreen), b.api.getSystemMetrics(smCYScreen)
+			if width <= 0 || height <= 0 {
+				return injectedMouseInput{}, errors.New("makc: invalid primary screen size")
+			}
+			dx = absoluteMouseCoordinate(move.X, 0, width)
+			dy = absoluteMouseCoordinate(move.Y, 0, height)
 		}
 	}
 
@@ -525,17 +546,19 @@ func (b *winBackend) mouseMoveInput(move MouseMove, extraInfo uintptr) injectedM
 		DeltaY:      dy,
 		DwFlags:     flags,
 		DwExtraInfo: extraInfo,
-	}
+	}, nil
 }
 
-func absoluteMouseCoordinate(pos, size int32) int32 {
-	if pos < 0 {
-		pos = 0
+func absoluteMouseCoordinate(pos int, origin, size int32) int32 {
+	first := int64(origin)
+	last := first + int64(size) - 1
+	if int64(pos) <= first {
+		return 0
 	}
-	if size <= 0 {
-		return pos
+	if int64(pos) >= last {
+		return 65535
 	}
-	return int32((int64(pos)*65536)/int64(size) + 1)
+	return int32(min(((int64(pos)-first)*65536)/int64(size)+1, 65535))
 }
 
 func mouseButtonVK(button MouseButton) (uint16, error) {
@@ -619,16 +642,17 @@ type winAPI struct {
 	procInjectMouseInput        *windows.LazyProc // optional
 	procInjectKeyboardInput     *windows.LazyProc // optional
 	procRegisterRawInputDevices *windows.LazyProc
+	procGetRegisteredRawInput   *windows.LazyProc
 	procGetRawInputData         *windows.LazyProc
 	procRegisterClassEx         *windows.LazyProc
 	procCreateWindowEx          *windows.LazyProc
 	procDefWindowProc           *windows.LazyProc
 	procDestroyWindow           *windows.LazyProc
-	procUnregisterClass         *windows.LazyProc
 	procSetWindowsHookEx        *windows.LazyProc
 	procCallNextHookEx          *windows.LazyProc
 	procUnhookWindowsHookEx     *windows.LazyProc
 	procGetMessage              *windows.LazyProc
+	procPeekMessage             *windows.LazyProc
 	procPostThreadMessage       *windows.LazyProc
 	procSystemParametersInfo    *windows.LazyProc
 
@@ -653,16 +677,17 @@ func newWinAPI() (*winAPI, error) {
 		{&api.procGetSystemMetrics, "GetSystemMetrics"},
 		{&api.procSendInput, "SendInput"},
 		{&api.procRegisterRawInputDevices, "RegisterRawInputDevices"},
+		{&api.procGetRegisteredRawInput, "GetRegisteredRawInputDevices"},
 		{&api.procGetRawInputData, "GetRawInputData"},
 		{&api.procRegisterClassEx, "RegisterClassExW"},
 		{&api.procCreateWindowEx, "CreateWindowExW"},
 		{&api.procDefWindowProc, "DefWindowProcW"},
 		{&api.procDestroyWindow, "DestroyWindow"},
-		{&api.procUnregisterClass, "UnregisterClassW"},
 		{&api.procSetWindowsHookEx, "SetWindowsHookExW"},
 		{&api.procCallNextHookEx, "CallNextHookEx"},
 		{&api.procUnhookWindowsHookEx, "UnhookWindowsHookEx"},
 		{&api.procGetMessage, "GetMessageW"},
+		{&api.procPeekMessage, "PeekMessageW"},
 		{&api.procPostThreadMessage, "PostThreadMessageW"},
 		{&api.procSystemParametersInfo, "SystemParametersInfoW"},
 	}
@@ -804,10 +829,6 @@ func (a *winAPI) destroyWindow(hwnd uintptr) {
 	_, _, _ = a.procDestroyWindow.Call(hwnd)
 }
 
-func (a *winAPI) unregisterClass(className *uint16, instance uintptr) {
-	_, _, _ = a.procUnregisterClass.Call(uintptr(unsafe.Pointer(className)), instance)
-}
-
 func (a *winAPI) setWindowsHookEx(idHook int32, lpfn uintptr, hMod uintptr, threadID uint32) (uintptr, error) {
 	r, _, e := a.procSetWindowsHookEx.Call(uintptr(idHook), lpfn, hMod, uintptr(threadID))
 	if r == 0 {
@@ -836,8 +857,14 @@ func (a *winAPI) getMessage(msg *winMsg, hwnd uintptr, filterMin, filterMax uint
 	return res, nil
 }
 
-func (a *winAPI) postThreadMessage(threadID uint32, msg uint32, wParam, lParam uintptr) {
-	_, _, _ = a.procPostThreadMessage.Call(uintptr(threadID), uintptr(msg), wParam, lParam)
+func (a *winAPI) postThreadMessage(threadID uint32, msg uint32, wParam, lParam uintptr) bool {
+	result, _, _ := a.procPostThreadMessage.Call(uintptr(threadID), uintptr(msg), wParam, lParam)
+	return result != 0
+}
+
+func (a *winAPI) peekQuitMessage(flags uintptr) {
+	var msg winMsg
+	a.procPeekMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, wmQuit, wmQuit, flags)
 }
 
 func (a *winAPI) systemParametersInfo(action uint32, param uint32, pv unsafe.Pointer, winIni uint32) error {
