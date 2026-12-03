@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-03
 
 - Added `OpenContext` and `Client.Capabilities` for cancellable startup and
   capability reporting.
@@ -23,6 +23,11 @@ for tagged releases.
 - Linux state queries refresh evdev devices after hot-plug. Unsupported uinput
   scan codes return an error, and the setup script grants uinput access separately.
 - Bounded movement profile sizes, fixed delay range overflow, and expanded native CI.
+
+**Wayland verification:** Cancellation passed an automated test on a private
+D-Bus session with a test portal. This release has not been tested end to end
+in a live Wayland desktop session. Monitor selection, permission denial, and
+the release of held input still need interactive verification.
 
 ## [0.2.0] - 2026-05-15
 
