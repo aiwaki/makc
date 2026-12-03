@@ -13,6 +13,7 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 func TestCommandReportsMatchBeforeStreamCloses(t *testing.T) {
@@ -124,16 +125,50 @@ func TestFollowCursorAnnouncesAfterReadingCoordinates(t *testing.T) {
 	defer cancel()
 	var out strings.Builder
 	first := errors.New("cursor unavailable")
-	if err := followCursor(ctx, &out, m, time.Second, true, func() (patterns.Point, error) {
+	if err := followCursor(ctx, &out, m, time.Second, true, "", func() (patterns.Point, error) {
 		return patterns.Point{}, first
 	}); !errors.Is(err, first) || out.Len() != 0 {
 		t.Fatalf("failed cursor read announced readiness: %v, %q", err, out.String())
 	}
-	if err := followCursor(ctx, &out, m, time.Second, true, func() (patterns.Point, error) {
+	if err := followCursor(ctx, &out, m, time.Second, true, "", func() (patterns.Point, error) {
 		cancel()
 		return patterns.Point{X: 24, Y: 40}, nil
 	}); err != nil || strings.TrimSpace(out.String()) != patterns.ReadyLine {
 		t.Fatalf("successful cursor read did not announce readiness: %v, %q", err, out.String())
+	}
+}
+
+type recordingDetector struct{ points []patterns.Point }
+
+func (d *recordingDetector) Observe(p patterns.Point) (patterns.Match, bool, error) {
+	d.points = append(d.points, p)
+	return patterns.Match{}, false, nil
+}
+
+func (*recordingDetector) Finish() (patterns.Match, bool) { return patterns.Match{}, false }
+
+func TestGatedCursorDiscardsReadinessPosition(t *testing.T) {
+	gate := replaygate.Dir(t.TempDir())
+	if err := gate.Notify(replaygate.Arm); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	detector := new(recordingDetector)
+	var out strings.Builder
+	const x = 81
+	calls := 0
+	err := followCursor(ctx, &out, detector, time.Second, true, gate, func() (patterns.Point, error) {
+		calls++
+		if calls == 1 {
+			return patterns.Point{X: 9}, nil
+		}
+		cancel()
+		return patterns.Point{X: x}, nil
+	})
+	if err != nil || len(detector.points) != 1 || detector.points[0].X != x ||
+		strings.TrimSpace(out.String()) != patterns.ReadyLine+"\n"+patterns.ArmedLine {
+		t.Fatalf("gated cursor consumed pre-arm data: %+v, %q, %v", detector.points, out.String(), err)
 	}
 }
 

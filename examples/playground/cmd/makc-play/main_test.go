@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 func TestParseObservationIsOptIn(t *testing.T) {
@@ -27,6 +28,64 @@ func TestParseObservationIsOptIn(t *testing.T) {
 	if _, err := parse([]string{"-model", "model.json", "my route.json"}); err == nil {
 		t.Fatal("enabled a model without explicitly opting in")
 	}
+	if _, err := parse([]string{"-expect", "route", "my route.json"}); err == nil {
+		t.Fatal("enabled an expectation without observation")
+	}
+	if _, err := parse([]string{"-observe", "-expect", "check", "my route.json"}); err == nil {
+		t.Fatal("accepted a model gesture with a route template")
+	}
+}
+
+func TestExpectationCountsOnlyAfterArming(t *testing.T) {
+	for _, tt := range []struct {
+		mode string
+		hit  bool
+	}{
+		{"gated-hit", true},
+		{"gated-early", false},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			gate := replaygate.Dir(t.TempDir())
+			observer := observerCommand(ctx, tt.mode)
+			observer.Env = append(observer.Env, "MAKC_TEST_GATE="+string(gate))
+			var out bytes.Buffer
+			err := launch(ctx, stop, observer, func() error {
+				if err := gate.Notify(replaygate.Request); err != nil {
+					return err
+				}
+				return gate.Wait(ctx, replaygate.Release)
+			}, &out, time.Second, 100*time.Millisecond, &assertion{"route", gate})
+			if (tt.hit && err != nil) || (!tt.hit && !errors.Is(err, errNoMatch)) {
+				t.Fatalf("unexpected assertion result: %v; output=%q", err, out.String())
+			}
+			if (tt.hit && exitCode(err) != 0) || (!tt.hit && exitCode(err) != 3) {
+				t.Fatalf("unexpected assertion exit code %d", exitCode(err))
+			}
+			if strings.Contains(out.String(), "early") || (tt.hit != strings.Contains(out.String(), "after")) {
+				t.Fatalf("unexpected observation output: %q", out.String())
+			}
+		})
+	}
+}
+
+func TestExpectationAbortsAnUnreleasedReplayIfObserverExits(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	gate := replaygate.Dir(t.TempDir())
+	observer := observerCommand(ctx, "gated-exit")
+	prompt, closePrompt := io.Pipe()
+	defer prompt.Close()
+	defer closePrompt.Close()
+	observer.Stdin = prompt
+	err := launch(ctx, stop, observer, func() error {
+		closePrompt.Close()
+		return gate.Wait(ctx, replaygate.Abort)
+	}, io.Discard, time.Second, time.Millisecond, &assertion{"route", gate})
+	if err == nil || !strings.Contains(err.Error(), "before replay was released") {
+		t.Fatalf("unexpected result after losing observer: %v", err)
+	}
 }
 
 func TestLaunchWaitsForObserverAndOnlyForwardsMatches(t *testing.T) {
@@ -38,7 +97,7 @@ func TestLaunchWaitsForObserverAndOnlyForwardsMatches(t *testing.T) {
 	err := launch(context.Background(), stop, observer, func() error {
 		calls++
 		return nil
-	}, &output, 5*time.Second, 100*time.Millisecond)
+	}, &output, 5*time.Second, 100*time.Millisecond, nil)
 	if err != nil || calls != 1 || strings.TrimSpace(output.String()) != `{"pattern":"route"}` {
 		t.Fatalf("got %v, %d replay calls and output %q", err, calls, output.String())
 	}
@@ -61,7 +120,7 @@ func TestLaunchDoesNotReplayWhenObserverCannotStart(t *testing.T) {
 			err := launch(context.Background(), stop, observerCommand(ctx, tt.mode), func() error {
 				t.Error("replay started without readiness")
 				return nil
-			}, io.Discard, tt.timeout, 0)
+			}, io.Discard, tt.timeout, 0, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v, want %q", err, tt.want)
 			}
@@ -76,7 +135,7 @@ func TestLaunchReturnsReplayErrorAndStopsObserver(t *testing.T) {
 	rejected := errors.New("confirmation declined")
 	err := launch(context.Background(), stop, observer, func() error {
 		return rejected
-	}, io.Discard, 5*time.Second, time.Hour)
+	}, io.Discard, 5*time.Second, time.Hour, nil)
 	if !errors.Is(err, rejected) || observer.ProcessState == nil {
 		t.Fatalf("got %v, observer state=%v", err, observer.ProcessState)
 	}
@@ -96,6 +155,22 @@ func TestObserverChild(t *testing.T) {
 	case "exit":
 		os.Exit(3)
 	case "silent":
+	case "gated-hit", "gated-early":
+		fmt.Fprintln(os.Stdout, patterns.ReadyLine)
+		fmt.Fprintln(os.Stdout, `{"pattern":"route","early":true}`)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := replaygate.Dir(os.Getenv("MAKC_TEST_GATE")).Wait(ctx, replaygate.Arm); err != nil {
+			os.Exit(4)
+		}
+		fmt.Fprintln(os.Stdout, patterns.ArmedLine)
+		if os.Getenv("MAKC_TEST_OBSERVER") == "gated-hit" {
+			fmt.Fprintln(os.Stdout, `{"pattern":"route","after":true}`)
+		}
+	case "gated-exit":
+		fmt.Fprintln(os.Stdout, patterns.ReadyLine)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(3)
 	default:
 		return
 	}

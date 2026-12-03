@@ -16,6 +16,7 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 const (
@@ -48,6 +49,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	threshold := flags.Float64("distance", 0.075, "maximum mean normalized distance")
 	live := flags.Bool("live", false, "read the cursor position on Windows instead of reading stdin")
 	announce := flags.Bool("announce-ready", false, "emit a readiness record after the first cursor read")
+	gate := flags.String("gate", "", "wait for makc-play before beginning observation")
 	duration := flags.Duration("duration", 0, "stop live observation after this duration")
 	idle := flags.Duration("idle", 300*time.Millisecond, "idle gap ending a stroke")
 	modelPath := flags.String("model", "", "load a trained gesture model")
@@ -58,6 +60,9 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	args = flags.Args()
 	if *announce && !*live {
 		return errors.New("announce-ready requires live mode")
+	}
+	if *gate != "" && (!*live || !*announce) {
+		return errors.New("gate requires live mode and readiness announcement")
 	}
 	if *features {
 		if *live || len(args) != 0 || *modelPath != "" {
@@ -99,7 +104,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			defer cancel()
 			ctx = timed
 		}
-		return followCursor(ctx, output, matcher, *idle, *announce, cursorPosition)
+		return followCursor(ctx, output, matcher, *idle, *announce, replaygate.Dir(*gate), cursorPosition)
 	}
 	if *modelPath != "" {
 		return streamWithIdle(input, output, matcher, *idle)
@@ -282,17 +287,31 @@ func reportFinish(encoder *json.Encoder, matcher detector) error {
 	return nil
 }
 
-func followCursor(ctx context.Context, output io.Writer, matcher detector, idleTimeout time.Duration, announce bool, position func() (patterns.Point, error)) error {
+func followCursor(ctx context.Context, output io.Writer, matcher detector, idleTimeout time.Duration, announce bool, gate replaygate.Dir, position func() (patterns.Point, error)) error {
 	last, err := position()
 	if err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(output)
+	if announce {
+		if _, err := fmt.Fprintln(output, patterns.ReadyLine); err != nil {
+			return err
+		}
+	}
+	if gate != "" {
+		if err := gate.Wait(ctx, replaygate.Arm); err != nil {
+			return err
+		}
+		last, err = position()
+		if err != nil {
+			return err
+		}
+	}
 	if err := reportPoint(encoder, matcher, last); err != nil {
 		return err
 	}
-	if announce {
-		if _, err := fmt.Fprintln(output, patterns.ReadyLine); err != nil {
+	if gate != "" {
+		if _, err := fmt.Fprintln(output, patterns.ArmedLine); err != nil {
 			return err
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/aiwaki/makc"
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 type desktopBackend struct {
@@ -60,6 +61,7 @@ type runner struct {
 	output   io.Writer
 	open     func(context.Context, desktopBackend) (desktopClient, error)
 	leadTime time.Duration
+	gate     replaygate.Dir
 }
 
 func (r runner) execute(ctx context.Context, goos string, steps []engine.Step) (err error) {
@@ -86,6 +88,16 @@ func (r runner) execute(ctx context.Context, goos string, steps []engine.Step) (
 	}
 	if err := r.review(steps, plan, backend); err != nil {
 		return err
+	}
+	if r.gate != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			if r.gate.Wait(ctx, replaygate.Abort) == nil {
+				cancel()
+			}
+		}()
 	}
 	if err := confirm(ctx, r.input); err != nil {
 		return err
@@ -114,6 +126,17 @@ func (r runner) execute(ctx context.Context, goos string, steps []engine.Step) (
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
+	}
+	if r.gate != "" {
+		if err := r.gate.Notify(replaygate.Request); err != nil {
+			return fmt.Errorf("request replay start: %w", err)
+		}
+		wait, cancel := context.WithTimeout(ctx, replaygate.Timeout)
+		err := r.gate.Wait(wait, replaygate.Release)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("wait for observer: %w", err)
+		}
 	}
 	if err := client.Run(ctx, sequence); err != nil {
 		var failure *makc.SequenceExecutionError

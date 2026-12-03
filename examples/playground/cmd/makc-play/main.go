@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,19 +17,28 @@ import (
 	"time"
 
 	"github.com/aiwaki/makc/examples/playground/internal/patterns"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 const (
-	usage            = "Usage: makc-play [-observe [-model model.json]] <scenario.json>"
+	usage            = "Usage: makc-play [-observe [-model model.json] [-expect name]] <scenario.json>"
 	startupTimeout   = 8 * time.Second
 	observerIdle     = 300 * time.Millisecond
 	finalObservation = observerIdle + 100*time.Millisecond
 )
 
+var errNoMatch = errors.New("expected pattern was not observed")
+
 type options struct {
 	scenario string
 	observe  bool
 	model    string
+	expect   string
+}
+
+type assertion struct {
+	name string
+	gate replaygate.Dir
 }
 
 func parse(args []string) (options, error) {
@@ -37,6 +47,7 @@ func parse(args []string) (options, error) {
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&opts.observe, "observe", false, "watch for cursor gestures without modifying desktop input")
 	flags.StringVar(&opts.model, "model", "", "model file instead of the scenario's own route template")
+	flags.StringVar(&opts.expect, "expect", "", "fail if this pattern is not observed during replay")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -45,6 +56,12 @@ func parse(args []string) (options, error) {
 	}
 	if opts.model != "" && !opts.observe {
 		return options{}, errors.New("model requires -observe")
+	}
+	if opts.expect != "" && !opts.observe {
+		return options{}, errors.New("expect requires -observe")
+	}
+	if opts.expect != "" && opts.model == "" && opts.expect != "route" {
+		return options{}, errors.New("the route template reports only the pattern named route")
 	}
 	opts.scenario = flags.Arg(0)
 	return opts, nil
@@ -63,14 +80,24 @@ func main() {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "makc-play: %v\n", err)
+	os.Exit(exitCode(err))
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() > 0 {
-		os.Exit(exit.ExitCode())
+		return exit.ExitCode()
 	}
 	if errors.Is(err, context.Canceled) {
-		os.Exit(130)
+		return 130
 	}
-	os.Exit(1)
+	if errors.Is(err, errNoMatch) {
+		return 3
+	}
+	return 1
 }
 
 func run(opts options) error {
@@ -88,7 +115,18 @@ func run(opts options) error {
 	}
 	// Do not kill the sender when observing is interrupted: its own Ctrl+C
 	// handler needs time to release any held controls.
-	replay := exec.Command(filepath.Join(dir, "makc-run"+suffix), opts.scenario)
+	var verify *assertion
+	var replayArgs []string
+	if opts.expect != "" {
+		gate, err := os.MkdirTemp("", "makc-play-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(gate)
+		verify = &assertion{opts.expect, replaygate.Dir(gate)}
+		replayArgs = append(replayArgs, "-gate", gate)
+	}
+	replay := exec.Command(filepath.Join(dir, "makc-run"+suffix), append(replayArgs, opts.scenario)...)
 	replay.Stdin, replay.Stdout, replay.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if !opts.observe {
 		return replay.Run()
@@ -99,6 +137,9 @@ func run(opts options) error {
 	observeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	args := []string{"-live", "-announce-ready", "-idle", observerIdle.String()}
+	if verify != nil {
+		args = append(args, "-gate", string(verify.gate))
+	}
 	if opts.model == "" {
 		args = append(args, "route="+opts.scenario)
 	} else {
@@ -106,10 +147,10 @@ func run(opts options) error {
 	}
 	observer := exec.CommandContext(observeCtx, filepath.Join(dir, "pattern-check"+suffix), args...)
 	observer.Stderr = os.Stderr
-	return launch(ctx, cancel, observer, replay.Run, os.Stdout, startupTimeout, finalObservation)
+	return launch(ctx, cancel, observer, replay.Run, os.Stdout, startupTimeout, finalObservation, verify)
 }
 
-func launch(ctx context.Context, stopObserver context.CancelFunc, observer *exec.Cmd, replay func() error, output io.Writer, startup, settle time.Duration) error {
+func launch(ctx context.Context, stopObserver context.CancelFunc, observer *exec.Cmd, replay func() error, output io.Writer, startup, settle time.Duration, verify *assertion) error {
 	defer stopObserver()
 	stream, err := observer.StdoutPipe()
 	if err != nil {
@@ -119,28 +160,48 @@ func launch(ctx context.Context, stopObserver context.CancelFunc, observer *exec
 		stream.Close()
 		return fmt.Errorf("start observer: %w", err)
 	}
-	ready, done := make(chan struct{}), make(chan error, 1)
+	ready, armed, matched, exited := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	observerDone := done
 	go func() {
-		readySent := false
+		defer close(exited)
+		var readySent, isArmed, matchSeen bool
 		reader := bufio.NewScanner(stream)
 		for reader.Scan() {
-			if reader.Text() == patterns.ReadyLine {
+			switch reader.Text() {
+			case patterns.ReadyLine:
 				if !readySent {
 					close(ready)
 					readySent = true
 				}
 				continue
+			case patterns.ArmedLine:
+				if !isArmed {
+					close(armed)
+					isArmed = true
+				}
+				continue
+			}
+			if verify != nil {
+				if !isArmed {
+					continue
+				}
+				var match patterns.Match
+				if !matchSeen && json.Unmarshal(reader.Bytes(), &match) == nil && match.Pattern == verify.name {
+					close(matched)
+					matchSeen = true
+				}
 			}
 			if _, err := fmt.Fprintln(output, reader.Text()); err != nil {
 				stopObserver()
-				done <- errors.Join(err, stream.Close(), observer.Wait())
+				observerDone <- errors.Join(err, stream.Close(), observer.Wait())
 				return
 			}
 		}
 		if reader.Err() != nil {
 			stopObserver()
 		}
-		done <- errors.Join(reader.Err(), observer.Wait())
+		observerDone <- errors.Join(reader.Err(), observer.Wait())
 	}()
 	defer func() {
 		stopObserver()
@@ -169,7 +230,12 @@ func launch(ctx context.Context, stopObserver context.CancelFunc, observer *exec
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := replay(); err != nil {
+	if verify != nil {
+		err = runGated(ctx, replay, verify.gate, armed, exited)
+	} else {
+		err = replay()
+	}
+	if err != nil {
 		return fmt.Errorf("replay: %w", err)
 	}
 	end := time.NewTimer(settle)
@@ -184,7 +250,67 @@ func launch(ctx context.Context, stopObserver context.CancelFunc, observer *exec
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-end.C:
+		if verify != nil {
+			select {
+			case <-matched:
+			default:
+				return fmt.Errorf("%w: %q", errNoMatch, verify.name)
+			}
+		}
 		return nil
+	}
+}
+
+func runGated(ctx context.Context, replay func() error, gate replaygate.Dir, armed, exited <-chan struct{}) error {
+	wait, cancel := context.WithCancel(ctx)
+	defer cancel()
+	replayDone, request := make(chan error, 1), make(chan error, 1)
+	go func() { replayDone <- replay() }()
+	go func() { request <- gate.Wait(wait, replaygate.Request) }()
+	abort := func(reason error) error {
+		// The runner is still before its first input event. Let it exit on its
+		// normal error path instead of killing a possibly interactive process.
+		return errors.Join(reason, gate.Notify(replaygate.Abort), <-replayDone)
+	}
+	select {
+	case err := <-replayDone:
+		return err
+	case err := <-request:
+		if err != nil {
+			return abort(err)
+		}
+	case <-ctx.Done():
+		return abort(ctx.Err())
+	case <-exited:
+		return abort(errors.New("observer exited before replay was released"))
+	}
+	if err := gate.Notify(replaygate.Arm); err != nil {
+		return abort(err)
+	}
+	timer := time.NewTimer(replaygate.Timeout)
+	defer timer.Stop()
+	select {
+	case <-armed:
+		if err := ctx.Err(); err != nil {
+			return abort(err)
+		}
+		select {
+		case <-exited:
+			return abort(errors.New("observer exited before replay was released"))
+		default:
+		}
+		if err := gate.Notify(replaygate.Release); err != nil {
+			return abort(err)
+		}
+		return <-replayDone
+	case err := <-replayDone:
+		return err
+	case <-ctx.Done():
+		return abort(ctx.Err())
+	case <-exited:
+		return abort(errors.New("observer exited before replay was released"))
+	case <-timer.C:
+		return abort(errors.New("observer did not arm; no input released"))
 	}
 }
 

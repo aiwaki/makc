@@ -10,6 +10,7 @@ import (
 
 	"github.com/aiwaki/makc"
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
+	"github.com/aiwaki/makc/examples/playground/internal/replaygate"
 )
 
 func TestBackendIsExplicitOnEachPlatform(t *testing.T) {
@@ -130,6 +131,40 @@ func TestCancelAfterOpenBeforeSending(t *testing.T) {
 	err := r.execute(ctx, "darwin", []engine.Step{{Kind: "key", Key: "a", Action: "tap"}})
 	if !errors.Is(err, context.Canceled) || len(recorder.Batches()) != 0 {
 		t.Fatalf("got %v and %+v", err, recorder.Batches())
+	}
+}
+
+func TestGatedReplayWaitsForReleaseAndSendsNothingOnAbort(t *testing.T) {
+	for _, signal := range []replaygate.Signal{replaygate.Release, replaygate.Abort} {
+		t.Run(string(signal), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			gate := replaygate.Dir(t.TempDir())
+			client, recorder := makc.NewTestClient(nil)
+			r := runner{input: strings.NewReader("RUN\n"), output: io.Discard, gate: gate,
+				open: func(context.Context, desktopBackend) (desktopClient, error) { return client, nil }}
+			done := make(chan error, 1)
+			go func() {
+				done <- r.execute(ctx, "windows", []engine.Step{{Kind: "key", Key: "a", Action: "tap"}})
+			}()
+			if err := gate.Wait(ctx, replaygate.Request); err != nil {
+				t.Fatal(err)
+			}
+			if len(recorder.Batches()) != 0 {
+				t.Fatal("an event was sent before the gate released")
+			}
+			if err := gate.Notify(signal); err != nil {
+				t.Fatal(err)
+			}
+			err := <-done
+			if signal == replaygate.Release {
+				if err != nil || len(recorder.Batches()) != 1 {
+					t.Fatalf("release got %v and %+v", err, recorder.Batches())
+				}
+			} else if err == nil || len(recorder.Batches()) != 0 {
+				t.Fatalf("abort got %v and %+v", err, recorder.Batches())
+			}
+		})
 	}
 }
 

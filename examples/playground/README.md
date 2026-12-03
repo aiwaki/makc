@@ -160,6 +160,30 @@ the launcher does not send coordinates, trace history, or source labels
 between the two programs. Use `-observe -model model.json` before the
 scenario path to watch for trained gestures instead of the route template.
 
+For QA, make the observation an assertion:
+
+```powershell
+.\dist\makc-tools\makc-play.exe -observe -expect route examples/playground/testdata/corner-replay.json
+```
+
+In assertion mode the observer checks that it can read coordinates, then
+waits until confirmation and the replay countdown are complete. It starts
+from a fresh cursor position before replay is released. Mouse motion during
+review and the countdown cannot satisfy the assertion. Exit code 0 means
+replay completed and the expected pattern was observed. Exit code 3 means
+replay completed but it was not observed. Other failures, including replay
+errors, are reported separately. A match still verifies the observed shape,
+not which process produced it or how an application responded.
+
+`testdata/corner-fast.json` uses the same waypoints without pauses. It
+illustrates why successful replay does not guarantee observation: a polling
+observer may miss short-lived positions. The launcher never inserts pauses.
+
+In an interactive Windows 11 ARM64 VM, the paused corner replay matched
+`route` and exited 0. A separate replay of a `check` gesture completed and
+reported `check`, but exited 3 when `caret` was expected. The fast corner
+was also observed on that VM; a missed waypoint is possible, not guaranteed.
+
 For a cursor-only scenario, use the same export as the template and as the
 input to the runner. You can also run the tools yourself in two separate
 PowerShell windows:
