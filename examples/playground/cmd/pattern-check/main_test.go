@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -110,6 +112,28 @@ func TestCursorTemplateRejectsKeys(t *testing.T) {
 	_, err := compile("key", []engine.Step{{Kind: "key", Key: "a", Action: "tap"}})
 	if err == nil || !strings.Contains(err.Error(), "step 1:") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestFollowCursorAnnouncesAfterReadingCoordinates(t *testing.T) {
+	m, err := patterns.NewMatcher(nil, 3, 0.1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out strings.Builder
+	first := errors.New("cursor unavailable")
+	if err := followCursor(ctx, &out, m, time.Second, true, func() (patterns.Point, error) {
+		return patterns.Point{}, first
+	}); !errors.Is(err, first) || out.Len() != 0 {
+		t.Fatalf("failed cursor read announced readiness: %v, %q", err, out.String())
+	}
+	if err := followCursor(ctx, &out, m, time.Second, true, func() (patterns.Point, error) {
+		cancel()
+		return patterns.Point{X: 24, Y: 40}, nil
+	}); err != nil || strings.TrimSpace(out.String()) != patterns.ReadyLine {
+		t.Fatalf("successful cursor read did not announce readiness: %v, %q", err, out.String())
 	}
 }
 

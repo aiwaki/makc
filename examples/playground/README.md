@@ -144,8 +144,25 @@ inferred from pointer coordinates.
 
 ### Recognize a scenario as it runs
 
+For a single-command launch on Windows, build the three tools into the same
+directory, then opt into observation:
+
+```powershell
+go build -o dist/makc-tools/ ./examples/playground/cmd/makc-play ./examples/playground/cmd/makc-run ./examples/playground/cmd/pattern-check
+.\dist\makc-tools\makc-play.exe -observe examples/playground/testdata/corner-replay.json
+```
+
+`makc-play` starts the observer first. If it cannot load the template or
+read the live cursor, replay does not start. Once observation is ready,
+`makc-run` still reviews the scenario and requires `RUN` in an interactive
+terminal. On exit the launcher stops its observer. Only matches are printed;
+the launcher does not send coordinates, trace history, or source labels
+between the two programs. Use `-observe -model model.json` before the
+scenario path to watch for trained gestures instead of the route template.
+
 For a cursor-only scenario, use the same export as the template and as the
-input to the runner. Run these in two separate PowerShell windows:
+input to the runner. You can also run the tools yourself in two separate
+PowerShell windows:
 
 ```powershell
 .\pattern-check.exe -live route=examples/playground/testdata/corner-replay.json

@@ -22,7 +22,7 @@ const (
 	maxPatterns   = 16
 	maxPointBytes = 1024
 	defaultWindow = 48
-	usage         = "Usage: pattern-check [-live] [-duration time] [-idle time] [-window points] [-model model.json | name=scenario.json ...]\n       pattern-check -features < strokes.ndjson"
+	usage         = "Usage: pattern-check [-live] [-announce-ready] [-duration time] [-idle time] [-window points] [-model model.json | name=scenario.json ...]\n       pattern-check -features < strokes.ndjson"
 )
 
 type detector interface {
@@ -47,6 +47,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	window := flags.Int("window", 0, "maximum points in a candidate")
 	threshold := flags.Float64("distance", 0.075, "maximum mean normalized distance")
 	live := flags.Bool("live", false, "read the cursor position on Windows instead of reading stdin")
+	announce := flags.Bool("announce-ready", false, "emit a readiness record after the first cursor read")
 	duration := flags.Duration("duration", 0, "stop live observation after this duration")
 	idle := flags.Duration("idle", 300*time.Millisecond, "idle gap ending a stroke")
 	modelPath := flags.String("model", "", "load a trained gesture model")
@@ -55,6 +56,9 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return err
 	}
 	args = flags.Args()
+	if *announce && !*live {
+		return errors.New("announce-ready requires live mode")
+	}
 	if *features {
 		if *live || len(args) != 0 || *modelPath != "" {
 			return errors.New("features mode only reads labeled strokes from stdin")
@@ -95,7 +99,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			defer cancel()
 			ctx = timed
 		}
-		return followCursor(ctx, output, matcher, *idle)
+		return followCursor(ctx, output, matcher, *idle, *announce, cursorPosition)
 	}
 	if *modelPath != "" {
 		return streamWithIdle(input, output, matcher, *idle)
@@ -278,14 +282,19 @@ func reportFinish(encoder *json.Encoder, matcher detector) error {
 	return nil
 }
 
-func followCursor(ctx context.Context, output io.Writer, matcher detector, idleTimeout time.Duration) error {
-	last, err := cursorPosition()
+func followCursor(ctx context.Context, output io.Writer, matcher detector, idleTimeout time.Duration, announce bool, position func() (patterns.Point, error)) error {
+	last, err := position()
 	if err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(output)
 	if err := reportPoint(encoder, matcher, last); err != nil {
 		return err
+	}
+	if announce {
+		if _, err := fmt.Fprintln(output, patterns.ReadyLine); err != nil {
+			return err
+		}
 	}
 	ticker := time.NewTicker(time.Second / 120)
 	defer ticker.Stop()
@@ -296,7 +305,7 @@ func followCursor(ctx context.Context, output io.Writer, matcher detector, idleT
 		case <-ctx.Done():
 			return nil
 		case now := <-ticker.C:
-			point, err := cursorPosition()
+			point, err := position()
 			if err != nil {
 				return err
 			}
