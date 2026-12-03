@@ -17,6 +17,9 @@ for tagged releases.
   `errors.Is` and `errors.As`.
 - Added `-dry-run` to the sequence example. It does not open a backend or report
   the contents of text events.
+- Added `NewTestClient` for headless tests of partial sends, cancellation, and
+  release behavior. It records attempted batches and tracks confirmed input
+  state in memory without sending real input.
 
 ## [0.3.1] - 2026-12-03
 

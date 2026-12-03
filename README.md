@@ -256,6 +256,32 @@ profile := makc.BalancedInputProfile(42) // seed
 client.Keyboard.TypeTextWithProfile(ctx, "hello", profile.Typing)
 ```
 
+### Testing without a desktop
+
+Use `NewTestClient` instead of `Open` in tests. It uses the same execution,
+cancellation, and release code as a platform client, without opening a desktop
+backend or sending real input. A nil callback accepts all events. A callback
+can accept only a prefix, return an error, or wait for its context to be canceled.
+
+```go
+client, recorder := makc.NewTestClient(func(ctx context.Context, batch makc.TestBatch) (int, error) {
+	if len(batch.Keyboard) == 2 {
+		return 1, io.ErrShortWrite // Accept the press, then fail before the release.
+	}
+	return batch.Len(), nil // Accept the later release attempt.
+})
+defer client.Close()
+
+err := client.Keyboard.Tap(ctx, makc.KeyA)
+fmt.Println(errors.Is(err, io.ErrShortWrite)) // true
+fmt.Println(recorder.Batches()[1].Batch.Keyboard[0].State) // up
+```
+
+The recorder includes each attempted batch, its confirmed event count, and any
+error. `Keyboard.Down` and `Mouse.Down` report in-memory state, so a failed
+release leaves the control held. Device listening and display information are
+unsupported. Programmed pauses still apply during execution.
+
 ---
 
 ## API map
@@ -268,6 +294,7 @@ Common entry points:
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`
 - `Client.Run(ctx, sequence)` / `Client.RunSteps(ctx, steps...)`
 - `InputSequence.Validate()` / `InputSequence.DryRun()` for offline checks
+- `makc.NewTestClient(send)` for headless execution tests and batch recording
 - `Client.Capabilities(ctx)` / `Client.RuntimeInfo(ctx)` for diagnostics
 
 Movement / timing primitives:
