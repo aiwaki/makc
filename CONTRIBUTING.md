@@ -29,3 +29,17 @@ Some backends require OS permissions or an interactive desktop session:
 - Linux `/dev/uinput` access may require group or udev configuration.
 - Linux evdev listening requires readable `/dev/input/event*` devices.
 - Windows smoke testing should run in an interactive user session.
+
+### Wayland portal cancellation
+
+From a terminal in a live Wayland session with `wev` and `stdbuf` installed:
+
+```sh
+MAKC_TEST_WAYLAND_INPUT=1 go test -run '^TestPortalWaylandReleaseIntegration$' -count=1 -v .
+```
+
+Grant pointer and keyboard access in the portal dialog. Then click once
+inside the `wev` window and leave it focused without touching the mouse or
+keyboard. The test cancels each hold on its first observed press and requires
+the Wayland client to receive both releases before closing the portal
+session. It does not need `sudo` or access to evdev or uinput.

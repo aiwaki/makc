@@ -3,10 +3,298 @@
 package makc
 
 import (
+	"context"
+	"errors"
 	"os"
+	"reflect"
 	"testing"
+	"time"
 	"unsafe"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
+
+func TestPortalCanceledReplyReleasesPairedDown(t *testing.T) {
+	for _, tt := range []struct {
+		name, method string
+		run          func(*Client, context.Context) error
+	}{
+		{"key", "NotifyKeyboardKeycode", func(c *Client, ctx context.Context) error {
+			return c.Keyboard.Tap(ctx, KeyA)
+		}},
+		{"scan code", "NotifyKeyboardKeycode", func(c *Client, ctx context.Context) error {
+			return c.Keyboard.ScanTap(ctx, 30, false)
+		}},
+		{"mouse", "NotifyPointerButton", func(c *Client, ctx context.Context) error {
+			return c.Mouse.Click(ctx, ButtonLeft)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var states []uint32
+			b := testLinuxPortal(func(callCtx context.Context, method string, args ...any) error {
+				if method != tt.method || len(args) != 4 {
+					t.Fatalf("unexpected portal call: %s %v", method, args)
+				}
+				state := args[3].(uint32)
+				states = append(states, state)
+				if state == portalKeyStateDown {
+					cancel() // Down arrived, but the reply has not.
+					return callCtx.Err()
+				}
+				if callCtx.Err() != nil {
+					t.Fatal("cleanup used the canceled context")
+				}
+				return nil
+			})
+			err := tt.run(managedTestClient(b), ctx)
+			if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(states, []uint32{portalKeyStateDown, portalKeyStateUp}) {
+				t.Fatalf("states = %v, error = %v", states, err)
+			}
+		})
+	}
+}
+
+func TestPortalDoesNotReleaseManualOrRejectedDown(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		rejected := errors.New("portal rejected button")
+		var calls int
+		b := testLinuxPortal(func(ctx context.Context, _ string, _ ...any) error {
+			calls++
+			if manual {
+				cancel()
+				return ctx.Err()
+			}
+			return rejected
+		})
+		c := managedTestClient(b)
+		if manual {
+			if err := c.Mouse.Press(ctx, ButtonLeft); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Press returned %v", err)
+			}
+		} else if err := c.Mouse.Click(ctx, ButtonLeft); !errors.Is(err, rejected) {
+			t.Fatalf("Click returned %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("manual=%v: got %d calls, want only Down", manual, calls)
+		}
+	}
+}
+
+func testLinuxPortal(call func(context.Context, string, ...any) error) *linuxBackend {
+	return &linuxBackend{
+		mouseInjection: MouseInjectionXDGPortal, keyboardInjection: KeyboardInjectionXDGPortal,
+		portal: &portalInjector{hasPointer: true, hasKeyboard: true, callNotify: call},
+	}
+}
+
+type testPortalRemoteDesktop struct {
+	states    chan uint32
+	replyDown chan struct{}
+}
+
+func (p *testPortalRemoteDesktop) NotifyPointerButton(_ dbus.ObjectPath, _ map[string]dbus.Variant, _ int32, state uint32) *dbus.Error {
+	p.states <- state
+	if state == portalKeyStateDown {
+		<-p.replyDown
+	}
+	return nil
+}
+
+func TestPortalCanceledReplyDBusIntegration(t *testing.T) {
+	if os.Getenv("MAKC_TEST_PORTAL_BUS") != "1" {
+		t.Skip("requires an isolated session bus from dbus-run-session")
+	}
+	server, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if owner, err := server.RequestName(portalDestination, dbus.NameFlagDoNotQueue); err != nil || owner != dbus.RequestNameReplyPrimaryOwner {
+		t.Fatalf("test must own its isolated portal bus name: %v, %v", owner, err)
+	}
+	remote := &testPortalRemoteDesktop{states: make(chan uint32, 2), replyDown: make(chan struct{})}
+	defer close(remote.replyDown)
+	if err := server.Export(remote, portalObjectPath, portalRemoteDesktop); err != nil {
+		t.Fatal(err)
+	}
+	client, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	b := testLinuxPortal(bindPortalNotify(client))
+	b.portal.sessionPath = "/org/freedesktop/portal/desktop/session/test/hold"
+	c := managedTestClient(b)
+
+	timeout, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Mouse.Click(ctx, ButtonLeft) }()
+	waitFor := func(want uint32) {
+		t.Helper()
+		select {
+		case state := <-remote.states:
+			if state != want {
+				t.Fatalf("portal received %d, want %d", state, want)
+			}
+		case <-timeout.Done():
+			t.Fatalf("portal did not receive state %d: %v", want, timeout.Err())
+		}
+	}
+	waitFor(portalKeyStateDown)
+	cancel()
+	waitFor(portalKeyStateUp)
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Click returned %v, want context.Canceled", err)
+		}
+	case <-timeout.Done():
+		t.Fatal("Click did not finish after releasing the button")
+	}
+}
+
+func TestEvdevStateCacheRefreshesAfterDisconnect(t *testing.T) {
+	var cache linuxEvdevStateCache
+	now := time.Now()
+	ctx := context.Background()
+	disconnected := false
+	opens := 0
+	open := func(ListenMask) ([]*linuxEvdevDevice, error) {
+		opens++
+		return []*linuxEvdevDevice{{fd: -1}}, nil
+	}
+	read := func(int, uint16) (bool, error) {
+		if disconnected && opens == 1 {
+			return false, unix.ENODEV
+		}
+		return opens > 1, nil
+	}
+	query := func(at time.Time, want State, wantErr error) {
+		t.Helper()
+		if state, err := cache.keyState(ctx, 30, at, open, read); state != want || !errors.Is(err, wantErr) {
+			t.Fatalf("keyState() = %v, %v; want %v, %v", state, err, want, wantErr)
+		}
+	}
+	query(now, Up, nil)
+	disconnected = true
+	query(now.Add(time.Millisecond), Up, ErrUnsupported)
+	query(now.Add(2*time.Millisecond), Up, ErrUnsupported)
+	query(now.Add(linuxEvdevRefreshInterval), Down, nil)
+	if opens != 2 {
+		t.Fatalf("opened evdev %d times, want 2", opens)
+	}
+}
+
+func TestUInputScanTapRejectsUnregisteredKeys(t *testing.T) {
+	b := &linuxBackend{device: &uinputDevice{fd: -1}}
+	c := managedTestClient(b)
+	for _, code := range []uint16{linuxKeyMax, linuxKeyMax + 1} {
+		if err := c.Keyboard.ScanTap(context.Background(), code, false); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("ScanTap(%d) returned %v, want ErrUnsupported", code, err)
+		}
+	}
+}
+
+func TestPortalAbsoluteMonitor(t *testing.T) {
+	stream := []any{uint32(42), map[string]dbus.Variant{
+		"source_type": dbus.MakeVariant(uint32(1)),
+		"size":        dbus.MakeVariant([]any{int32(1440), int32(900)}),
+	}}
+	tests := []struct {
+		name    string
+		streams [][]any
+		granted uint32
+		wantErr bool
+	}{
+		{"selected monitor", [][]any{stream}, portalDevicePointer, false},
+		{"missing monitor", nil, portalDevicePointer, true},
+		{"missing pointer", [][]any{stream}, portalDeviceKeyboard, true},
+		{"invalid stream", [][]any{{uint32(0), map[string]dbus.Variant{}}}, portalDevicePointer, true},
+		{"multiple monitors", [][]any{stream, stream}, portalDevicePointer, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			response := portalResponse{results: map[string]dbus.Variant{"devices": dbus.MakeVariant(tt.granted)}}
+			if tt.streams != nil {
+				response.results["streams"] = dbus.MakeVariantWithSignature(tt.streams, dbus.ParseSignatureMust("a(ua{sv})"))
+			}
+			var p portalInjector
+			err := p.applyStartResponse(response, portalDevicePointer, true)
+			if tt.wantErr {
+				if err == nil || p.monitor != nil {
+					t.Fatalf("invalid response returned monitor %+v and error %v", p.monitor, err)
+				}
+				return
+			}
+			if err != nil || p.monitor == nil || p.monitor.id != 42 || p.monitor.size != (Point{X: 1440, Y: 900}) {
+				t.Fatalf("monitor = %+v, error = %v", p.monitor, err)
+			}
+		})
+	}
+	var p portalInjector
+	if err := p.applyStartResponse(portalResponse{code: 1}, portalDevicePointer, true); err == nil {
+		t.Fatal("canceled portal request unexpectedly succeeded")
+	}
+	if err := p.pointerMotionAbsolute(context.Background(), 1, 1); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("no monitor: got %v, want ErrUnsupported", err)
+	}
+}
+
+func TestLinuxCapabilitiesUseSelectedBackends(t *testing.T) {
+	b := &linuxBackend{
+		device:            &uinputDevice{},
+		portal:            &portalInjector{hasPointer: true, monitor: &portalMonitor{id: 7}},
+		x11:               &linuxX11Display{},
+		mouseInjection:    MouseInjectionXDGPortal,
+		keyboardInjection: KeyboardInjectionUInput,
+	}
+	caps, err := managedTestClient(b).Capabilities(context.Background())
+	if err != nil || !caps.RelativeMove || !caps.AbsoluteMove || !caps.KeyInput ||
+		caps.ScreenSize || caps.CursorPosition || caps.UnicodeText {
+		t.Fatalf("Capabilities = %+v, %v", caps, err)
+	}
+}
+
+func TestEvdevResynchronizesAfterOverrun(t *testing.T) {
+	device := &linuxEvdevDevice{fd: 42, relX: 3}
+	stats := newListenerStats()
+	out := make(chan InputEvent, 4)
+	opts := ListenOptions{Mask: ListenAll}
+	const keyA = 30
+	device.keys[keyA/8] = 1 << (keyA % 8)
+	readCount := 0
+	readKeys := func(fd int) ([linuxKeyBitsLen]byte, error) {
+		readCount++
+		if fd != device.fd {
+			t.Fatalf("queried fd %d, want %d", fd, device.fd)
+		}
+		return [linuxKeyBitsLen]byte{}, nil
+	}
+	for _, event := range []linuxInputEvent{
+		{Type: linuxEvSyn, Code: linuxSynDropped},
+		{Type: linuxEvRel, Code: linuxRelX, Value: 15},
+		{Type: linuxEvSyn, Code: linuxSynReport},
+		{Type: linuxEvSyn, Code: linuxSynReport},
+	} {
+		if err := processEvdevEvent(device, event, opts, stats, out, readKeys); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if readCount != 1 || len(out) != 1 || stats.overruns.Load() != 1 || stats.dropped.Load() != 0 {
+		t.Fatalf("reads=%d events=%d overruns=%d drops=%d", readCount, len(out), stats.overruns.Load(), stats.dropped.Load())
+	}
+	if event := <-out; event.Kind != InputEventKey || event.Keyboard.Key != KeyA || event.Keyboard.State != Up {
+		t.Fatalf("resync event = %+v", event)
+	}
+}
 
 func TestLinuxBackendStrings(t *testing.T) {
 	if got := MouseInjectionUInput.String(); got != "uinput" {
@@ -132,7 +420,7 @@ func TestLinuxUInputDeviceOpenIntegration(t *testing.T) {
 		t.Skip("set MAKC_TEST_UINPUT=1 to open /dev/uinput")
 	}
 
-	device, err := newUInputDevice()
+	device, err := newUInputDevice(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

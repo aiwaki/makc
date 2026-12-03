@@ -14,7 +14,7 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   exec sudo bash "$0" "$@"
 fi
 
-group="${MAKC_UINPUT_GROUP:-input}"
+group="${MAKC_UINPUT_GROUP:-makc-uinput}"
 target_user="${1:-${MAKC_UINPUT_USER:-${SUDO_USER:-}}}"
 rule="/etc/udev/rules.d/99-makc-uinput.rules"
 

@@ -121,6 +121,7 @@ type config struct {
 	keyboardInjection KeyboardInjectionBackend
 	inputTag          uintptr
 	mouseMotionFlags  MouseMotionFlag
+	portalAbsolute    bool
 }
 
 // MouseMotionFlag is a bitset of platform-specific mouse motion tuning hints.
@@ -188,6 +189,12 @@ func WithInputTag(tag uintptr) Option {
 	}
 }
 
+// WithPortalAbsolutePointer requests one monitor through the desktop portal.
+// It requires the XDG Portal mouse backend on Linux.
+func WithPortalAbsolutePointer() Option {
+	return func(cfg *config) { cfg.portalAbsolute = true }
+}
+
 // Client owns the lifecycle of a makc backend.
 type Client struct {
 	Mouse    *Mouse
@@ -197,10 +204,27 @@ type Client struct {
 	closed    atomic.Bool
 	closeOnce sync.Once
 	closeErr  error
+
+	lifeOnce  sync.Once
+	life      context.Context
+	cancel    context.CancelFunc
+	input     chan struct{}
+	ops       sync.RWMutex
+	listenMu  sync.Mutex
+	listeners map[*Listener]struct{}
 }
 
 // Open initializes a makc client.
 func Open(opts ...Option) (*Client, error) {
+	return OpenContext(context.Background(), opts...)
+}
+
+// OpenContext initializes a client. The context controls startup only.
+func OpenContext(ctx context.Context, opts ...Option) (*Client, error) {
+	ctx = contextOrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cfg := config{
 		mouseInjection:    MouseInjectionAuto,
 		keyboardInjection: KeyboardInjectionAuto,
@@ -212,9 +236,15 @@ func Open(opts ...Option) (*Client, error) {
 		}
 	}
 
-	backend, err := newSystemBackend(cfg)
+	if cfg.portalAbsolute && cfg.mouseInjection != MouseInjectionXDGPortal {
+		return nil, unsupported("absolute portal pointer requires the XDG Portal mouse backend")
+	}
+	backend, err := newSystemBackend(ctx, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, joinError(err, backend.Close())
 	}
 
 	c := &Client{
@@ -235,19 +265,73 @@ func (c *Client) InputTag() uintptr {
 	return c.backend.InputTag()
 }
 
-// Close releases backend resources. It is safe to call Close more than once
-// and from multiple goroutines; the underlying backend Close runs exactly once.
+// Close stops the client's operations and listeners before releasing backend
+// resources. Concurrent and repeated calls return the same result.
 func (c *Client) Close() error {
 	if c == nil {
 		return nil
 	}
 	c.closeOnce.Do(func() {
 		c.closed.Store(true)
+		c.initLife()
+		c.cancel()
+		c.ops.Lock()
+		defer c.ops.Unlock()
+
+		c.listenMu.Lock()
+		listeners := c.listeners
+		c.listeners = nil
+		c.listenMu.Unlock()
+		for listener := range listeners {
+			c.closeErr = joinError(c.closeErr, listener.Wait())
+		}
 		if c.backend != nil {
-			c.closeErr = c.backend.Close()
+			c.closeErr = joinError(c.closeErr, c.backend.Close())
 		}
 	})
 	return c.closeErr
+}
+
+func (c *Client) initLife() {
+	c.lifeOnce.Do(func() {
+		c.life, c.cancel = context.WithCancel(context.Background())
+		c.input = make(chan struct{}, 1)
+	})
+}
+
+func (c *Client) acquireBackend(ctx context.Context) (func(), error) {
+	if err := c.ensureReady(ctx); err != nil {
+		return nil, err
+	}
+	c.ops.RLock()
+	if err := c.ensureReady(ctx); err != nil {
+		c.ops.RUnlock()
+		return nil, err
+	}
+	return c.ops.RUnlock, nil
+}
+
+func (c *Client) operationContext(ctx context.Context) (context.Context, func()) {
+	c.initLife()
+	ctx, cancel := context.WithCancel(contextOrBackground(ctx))
+	stop := context.AfterFunc(c.life, cancel)
+	if c.life.Err() != nil {
+		cancel()
+	}
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+func joinError(first, second error) error {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	return errors.Join(first, second)
 }
 
 func (c *Client) ensureReady(ctx context.Context) error {

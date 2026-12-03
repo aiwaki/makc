@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"os"
+	"os/signal"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +19,12 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() (runErr error) {
 	var backendName string
 	var keyboardBackendName string
 	var inputTagName string
@@ -27,6 +38,7 @@ func main() {
 	var scanExtended bool
 	var listen bool
 	var capabilities bool
+	var portalAbsolute bool
 	var runtimeInfoOnly bool
 	var listenCount int
 	var includeInjected bool
@@ -54,10 +66,10 @@ func main() {
 	var dy int
 	var wait time.Duration
 
-	flag.StringVar(&backendName, "backend", "auto", "mouse injection backend: auto, sendinput, injectmouseinput, cgevent, uinput")
-	flag.StringVar(&keyboardBackendName, "keyboard-backend", "auto", "keyboard injection backend: auto, sendinput, injectkeyboardinput, cgevent, uinput")
+	flag.StringVar(&backendName, "backend", "auto", "mouse injection backend: auto, sendinput, injectmouseinput, cgevent, uinput, xdgportal")
+	flag.StringVar(&keyboardBackendName, "keyboard-backend", "auto", "keyboard injection backend: auto, sendinput, injectkeyboardinput, cgevent, uinput, xdgportal")
 	flag.StringVar(&inputTagName, "input-tag", "", "backend tag for injected inputs where supported; empty uses the per-client default, 0 disables tagging")
-	flag.StringVar(&listenBackendName, "listen-backend", "auto", "listener backend: auto, hook, rawinput, evdev")
+	flag.StringVar(&listenBackendName, "listen-backend", "auto", "listener backend: auto, hook, rawinput, evdev, cgeventtap")
 	flag.StringVar(&buttonName, "button", "left", "mouse button: left, right, middle, x1, x2")
 	flag.StringVar(&tapKey, "tap", "", "keyboard key to tap")
 	flag.StringVar(&comboKeys, "combo", "", "keyboard combo such as control+a")
@@ -66,7 +78,8 @@ func main() {
 	flag.UintVar(&scanCode, "scan", 0, "scan code to tap")
 	flag.BoolVar(&scanExtended, "scan-extended", false, "mark -scan as an extended key")
 	flag.BoolVar(&listen, "listen", false, "listen for low-level mouse and keyboard events")
-	flag.BoolVar(&capabilities, "capabilities", false, "probe backend capabilities without visible clicks or text input")
+	flag.BoolVar(&capabilities, "capabilities", false, "report configured backend capabilities")
+	flag.BoolVar(&portalAbsolute, "portal-absolute", false, "request one monitor for XDG portal absolute mouse coordinates")
 	flag.BoolVar(&runtimeInfoOnly, "runtime-info", false, "print runtime diagnostics without opening an input backend")
 	flag.IntVar(&listenCount, "listen-count", 4, "number of events to print before stopping")
 	flag.BoolVar(&includeInjected, "include-injected", false, "include injected events in listener output")
@@ -99,39 +112,40 @@ func main() {
 	if runtimeInfoOnly {
 		fmt.Printf("runtime=%s/%s\n", runtimeInfo.OS, runtimeInfo.Arch)
 		printRuntimeInfo(runtimeInfo)
-		return
+		return nil
 	}
 
 	backend, err := parseBackend(backendName)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	profile, err := parseMovementProfile(profileName, steps, duration, jitter, seed)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	typingProfile, err := parseTypingProfile(typeProfileName, typeDelay, typeMinDelay, typeMaxDelay, typeSeed)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	keyboardBackend, err := parseKeyboardBackend(keyboardBackendName)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	button, err := parseButton(buttonName)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	inputTag, hasInputTag, err := parseInputTag(inputTagName)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	listenBackend, err := parseListenBackend(listenBackendName)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	opts := []makc.Option{
 		makc.WithMouseInjection(backend),
 		makc.WithKeyboardInjection(keyboardBackend),
@@ -139,11 +153,14 @@ func main() {
 	if hasInputTag {
 		opts = append(opts, makc.WithInputTag(inputTag))
 	}
-	client, err := makc.Open(opts...)
-	if err != nil {
-		log.Fatal(err)
+	if portalAbsolute {
+		opts = append(opts, makc.WithPortalAbsolutePointer())
 	}
-	defer client.Close()
+	client, err := makc.OpenContext(ctx, opts...)
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, client.Close()) }()
 
 	fmt.Printf("runtime=%s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Printf("mouse_injection=%s\n", client.Mouse.InjectionBackend())
@@ -151,6 +168,12 @@ func main() {
 	fmt.Printf("input_tag=0x%X\n", client.InputTag())
 	if capabilities {
 		printRuntimeInfo(runtimeInfo)
+		caps, err := client.Capabilities(ctx)
+		if err != nil {
+			return err
+		}
+		printCapabilities(os.Stdout, caps, listenBackend)
+		return nil
 	}
 
 	pos, hasPos := readPoint("position", func() (makc.Point, error) {
@@ -166,27 +189,20 @@ func main() {
 		return client.Keyboard.Down(ctx, makc.KeyA)
 	})
 
-	if capabilities {
-		if err := runCapabilitySmoke(ctx, client, listenBackend, pos, hasPos, includeInjected, normalizeOwnInjected); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-
 	if listen {
 		if err := runListenSmoke(ctx, client, listenBackend, listenCount, includeInjected, normalizeOwnInjected); err != nil {
-			log.Fatal(err)
+			return err
 		}
-		return
+		return nil
 	}
 
 	if tapKey != "" {
 		key, err := parseKey(tapKey)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		if err := client.Keyboard.TapWithHold(ctx, key, tapHold); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		if tapHold > 0 {
 			fmt.Printf("tapped=%s hold=%s\n", key, tapHold)
@@ -197,28 +213,28 @@ func main() {
 	if comboKeys != "" {
 		keys, err := parseKeys(comboKeys)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		if err := client.Keyboard.Combo(ctx, keys...); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Printf("combo=%s\n", comboKeys)
 	}
 	if scanCode != 0 {
 		if err := client.Keyboard.ScanTap(ctx, uint16(scanCode), scanExtended); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Printf("scan=0x%X extended=%v\n", scanCode, scanExtended)
 	}
 	if typeText != "" {
 		if typingProfileName(typeProfileName) == "instant" {
 			if err := client.Keyboard.TypeText(ctx, typeText); err != nil {
-				log.Fatal(err)
+				return err
 			}
 			fmt.Printf("typed_runes=%d\n", len([]rune(typeText)))
 		} else {
 			if err := client.Keyboard.TypeTextWithProfile(ctx, typeText, typingProfile); err != nil {
-				log.Fatal(err)
+				return err
 			}
 			fmt.Printf("typed_runes=%d profile=%s\n", len([]rune(typeText)), typeProfileName)
 		}
@@ -226,37 +242,37 @@ func main() {
 
 	if wheel != 0 {
 		if err := client.Mouse.Wheel(ctx, wheel); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Printf("wheel=%d\n", wheel)
 	}
 	if hwheel != 0 {
 		if err := client.Mouse.HWheel(ctx, hwheel); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Printf("hwheel=%d\n", hwheel)
 	}
 	if drag {
 		if !hasPos {
-			log.Fatal("drag requires readable cursor position")
+			return errors.New("drag requires readable cursor position")
 		}
 		before := pos
 		if err := client.Mouse.DragBy(ctx, button, dx, dy, profile); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		time.Sleep(wait)
 		pos, err = client.Mouse.Position(ctx)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Printf("dragged=%d,%d profile=%s steps=%d duration=%s\n", dx, dy, profileName, steps, duration)
 		fmt.Printf("position_after=%d,%d\n", pos.X, pos.Y)
 		fmt.Printf("drag_verified=%v\n", pos != before)
-		return
+		return nil
 	}
 
 	if !inject {
-		return
+		return nil
 	}
 
 	move := makc.Rel(dx, dy)
@@ -264,7 +280,7 @@ func main() {
 		move = makc.Abs(dx, dy)
 	}
 	if err := client.Mouse.Move(ctx, move); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	fmt.Printf("moved=%d,%d absolute=%v\n", dx, dy, absolute)
 	time.Sleep(wait)
@@ -279,7 +295,7 @@ func main() {
 	if click {
 		if clickCount <= 1 && clickHold <= 0 && clickInterval <= 0 {
 			if err := client.Mouse.Click(ctx, button); err != nil {
-				log.Fatal(err)
+				return err
 			}
 			fmt.Printf("clicked=%s\n", button)
 		} else {
@@ -291,11 +307,12 @@ func main() {
 			}
 			clickProfile := makc.MultiClick(clickCount, clickHold, makc.FixedInterval(clickInterval))
 			if err := client.Mouse.ClickWithProfile(ctx, button, clickProfile); err != nil {
-				log.Fatal(err)
+				return err
 			}
 			fmt.Printf("clicked=%s count=%d hold=%s interval=%s\n", button, clickCount, clickHold, clickInterval)
 		}
 	}
+	return nil
 }
 
 func readPoint(name string, read func() (makc.Point, error)) (makc.Point, bool) {
@@ -363,51 +380,23 @@ func printDependency(name string, dep makc.RuntimeDependency) {
 	}
 }
 
-func runCapabilitySmoke(
-	ctx context.Context,
-	client *makc.Client,
-	listenBackend makc.ListenBackend,
-	pos makc.Point,
-	hasPos bool,
-	includeInjected bool,
-	normalizeOwnInjected bool,
-) error {
-	printCapability("relative_move", func() error {
-		return client.Mouse.Move(ctx, makc.Rel(0, 0))
-	})
-	printCapability("absolute_move", func() error {
-		if !hasPos {
-			return fmt.Errorf("%w: absolute movement requires readable cursor position", makc.ErrUnsupported)
-		}
-		return client.Mouse.Move(ctx, makc.Abs(pos.X, pos.Y))
-	})
-	printCapability("listen", func() error {
-		listenCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-		defer cancel()
-		listener, err := client.Listen(listenCtx, makc.ListenOptions{
-			Backend:              listenBackend,
-			Mask:                 makc.ListenAll,
-			Buffer:               1,
-			IncludeInjected:      includeInjected,
-			NormalizeOwnInjected: normalizeOwnInjected,
-		})
-		if err != nil {
-			return err
-		}
-		listener.Close()
-		return listener.Wait()
-	})
-	return nil
-}
-
-func printCapability(name string, probe func() error) {
-	err := probe()
-	if err != nil {
-		fmt.Printf("cap_%s=false\n", name)
-		fmt.Printf("cap_%s_error=%v\n", name, err)
-		return
+func printCapabilities(out io.Writer, caps makc.Capabilities, listenBackend makc.ListenBackend) {
+	listen := slices.Contains(caps.ListenBackends, listenBackend)
+	switch listenBackend {
+	case makc.ListenBackendAuto:
+		listen = len(caps.ListenBackends) != 0
+	case makc.ListenBackendLowLevelHook:
+		listen = listen || slices.Contains(caps.ListenBackends, makc.ListenBackendCGEventTap)
 	}
-	fmt.Printf("cap_%s=true\n", name)
+	fmt.Fprintf(out, "cap_relative_move=%t\ncap_absolute_move=%t\ncap_listen=%t\n", caps.RelativeMove, caps.AbsoluteMove, listen)
+	fmt.Fprintf(out, "cap_mouse_buttons=%t\ncap_key_input=%t\n", caps.MouseButtons, caps.KeyInput)
+	fmt.Fprintf(out, "cap_cursor_position=%t\ncap_screen_size=%t\n", caps.CursorPosition, caps.ScreenSize)
+	fmt.Fprintf(out, "cap_unicode_text=%t\ncap_pointer_speed=%t\n", caps.UnicodeText, caps.PointerSpeed)
+	listeners := make([]string, 0, len(caps.ListenBackends))
+	for _, backend := range caps.ListenBackends {
+		listeners = append(listeners, backend.String())
+	}
+	fmt.Fprintf(out, "cap_listen_backends=%s\n", strings.Join(listeners, ","))
 }
 
 func runListenSmoke(ctx context.Context, client *makc.Client, backend makc.ListenBackend, count int, includeInjected bool, normalizeOwnInjected bool) error {
@@ -553,6 +542,8 @@ func parseBackend(name string) (makc.MouseInjectionBackend, error) {
 		return makc.MouseInjectionCGEvent, nil
 	case "uinput":
 		return makc.MouseInjectionUInput, nil
+	case "portal", "xdgportal":
+		return makc.MouseInjectionXDGPortal, nil
 	default:
 		return makc.MouseInjectionAuto, fmt.Errorf("unknown backend %q", name)
 	}
@@ -570,6 +561,8 @@ func parseKeyboardBackend(name string) (makc.KeyboardInjectionBackend, error) {
 		return makc.KeyboardInjectionCGEvent, nil
 	case "uinput":
 		return makc.KeyboardInjectionUInput, nil
+	case "portal", "xdgportal":
+		return makc.KeyboardInjectionXDGPortal, nil
 	default:
 		return makc.KeyboardInjectionAuto, fmt.Errorf("unknown keyboard backend %q", name)
 	}
@@ -585,12 +578,17 @@ func parseListenBackend(name string) (makc.ListenBackend, error) {
 		return makc.ListenBackendRawInput, nil
 	case "evdev":
 		return makc.ListenBackendEvdev, nil
+	case "cgeventtap":
+		return makc.ListenBackendCGEventTap, nil
 	default:
 		return makc.ListenBackendAuto, fmt.Errorf("unknown listen backend %q", name)
 	}
 }
 
 func parseMovementProfile(name string, steps int, duration time.Duration, jitter int, seed int64) (makc.MovementProfile, error) {
+	if steps < 1 || steps > makc.MaxMovementSteps {
+		return makc.MovementProfile{}, fmt.Errorf("-steps must be between 1 and %d", makc.MaxMovementSteps)
+	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "ease", "easeinout", "ease-in-out":
 		return makc.EaseInOutMovement(steps, duration), nil

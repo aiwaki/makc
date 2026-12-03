@@ -4,11 +4,13 @@ package makc
 
 import "context"
 
-func newSystemBackend(config) (systemBackend, error) {
+func newSystemBackend(context.Context, config) (systemBackend, error) {
 	return nil, unsupported("only Windows, macOS, and Linux are supported")
 }
 
 type unsupportedBackend struct{}
+
+func (unsupportedBackend) capabilities() Capabilities { return Capabilities{} }
 
 func (unsupportedBackend) Close() error                          { return nil }
 func (unsupportedBackend) MouseInjection() MouseInjectionBackend { return MouseInjectionAuto }

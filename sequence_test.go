@@ -150,7 +150,8 @@ func newSequenceTestClient(backend *sequenceTestBackend) *Client {
 	return client
 }
 
-func (b *sequenceTestBackend) Close() error { return nil }
+func (b *sequenceTestBackend) Close() error               { return nil }
+func (b *sequenceTestBackend) capabilities() Capabilities { return Capabilities{} }
 
 func (b *sequenceTestBackend) MouseInjection() MouseInjectionBackend {
 	return MouseInjectionAuto

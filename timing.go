@@ -1,6 +1,7 @@
 package makc
 
 import (
+	"math"
 	"math/rand"
 	"time"
 )
@@ -51,7 +52,11 @@ func (p IntervalProfile) Durations(count int) []time.Duration {
 	rng := rand.New(rand.NewSource(p.Seed))
 	span := int64(p.Max - p.Min)
 	for i := range durations {
-		durations[i] = p.Min + time.Duration(rng.Int63n(span+1))
+		if span == math.MaxInt64 {
+			durations[i] = time.Duration(rng.Int63())
+		} else {
+			durations[i] = p.Min + time.Duration(rng.Int63n(span+1))
+		}
 	}
 	return durations
 }

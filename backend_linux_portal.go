@@ -36,6 +36,7 @@ const (
 	portalDestination       = "org.freedesktop.portal.Desktop"
 	portalObjectPath        = "/org/freedesktop/portal/desktop"
 	portalRemoteDesktop     = "org.freedesktop.portal.RemoteDesktop"
+	portalScreenCast        = "org.freedesktop.portal.ScreenCast"
 	portalRequestIface      = "org.freedesktop.portal.Request"
 	portalSessionIface      = "org.freedesktop.portal.Session"
 	portalRequestPathPrefix = "/org/freedesktop/portal/desktop/request"
@@ -72,10 +73,12 @@ type portalInjector struct {
 	sessionPath dbus.ObjectPath
 	hasKeyboard bool
 	hasPointer  bool
+	monitor     *portalMonitor
 	closed      bool
+	callNotify  func(context.Context, string, ...any) error
 }
 
-func openPortalInjector(ctx context.Context, mask uint32) (*portalInjector, error) {
+func openPortalInjector(ctx context.Context, mask uint32, absolute bool) (*portalInjector, error) {
 	if mask == 0 {
 		return nil, errors.New("makc: portal session needs at least one device class")
 	}
@@ -87,7 +90,7 @@ func openPortalInjector(ctx context.Context, mask uint32) (*portalInjector, erro
 
 	signals := make(chan *dbus.Signal, 16)
 	conn.Signal(signals)
-	if err := conn.AddMatchSignal(
+	if err := conn.AddMatchSignalContext(ctx,
 		dbus.WithMatchInterface(portalRequestIface),
 		dbus.WithMatchMember("Response"),
 		dbus.WithMatchPathNamespace(dbus.ObjectPath(portalRequestPathPrefix)),
@@ -97,18 +100,25 @@ func openPortalInjector(ctx context.Context, mask uint32) (*portalInjector, erro
 	}
 
 	pi := &portalInjector{
-		conn:    conn,
-		signals: signals,
+		conn:       conn,
+		signals:    signals,
+		callNotify: bindPortalNotify(conn),
 	}
 
-	if err := pi.bringUpSession(ctx, mask); err != nil {
-		pi.Close()
-		return nil, err
+	if err := pi.bringUpSession(ctx, mask, absolute); err != nil {
+		return nil, joinError(err, pi.Close())
 	}
 	return pi, nil
 }
 
-func (p *portalInjector) bringUpSession(ctx context.Context, mask uint32) error {
+func bindPortalNotify(conn *dbus.Conn) func(context.Context, string, ...any) error {
+	obj := conn.Object(portalDestination, dbus.ObjectPath(portalObjectPath))
+	return func(ctx context.Context, method string, args ...any) error {
+		return obj.CallWithContext(ctx, portalRemoteDesktop+"."+method, 0, args...).Store()
+	}
+}
+
+func (p *portalInjector) bringUpSession(ctx context.Context, mask uint32, absolute bool) error {
 	portal := p.conn.Object(portalDestination, dbus.ObjectPath(portalObjectPath))
 
 	// CreateSession.
@@ -141,6 +151,11 @@ func (p *portalInjector) bringUpSession(ctx context.Context, mask uint32) error 
 	if selResp.code != 0 {
 		return fmt.Errorf("makc: portal SelectDevices returned code %d", selResp.code)
 	}
+	if absolute {
+		if err := p.selectMonitor(ctx, portal); err != nil {
+			return err
+		}
+	}
 
 	// Start. The user-facing approval dialog blocks here; respect
 	// caller context for cancellation.
@@ -152,21 +167,81 @@ func (p *portalInjector) bringUpSession(ctx context.Context, mask uint32) error 
 	if err != nil {
 		return fmt.Errorf("makc: portal Start: %w", err)
 	}
-	if startResp.code != 0 {
-		return fmt.Errorf("makc: portal Start returned code %d (likely user cancelled)", startResp.code)
-	}
+	return p.applyStartResponse(startResp, mask, absolute)
+}
 
-	// Inspect the device mask the portal granted; the user may have
-	// approved a subset of what we requested.
-	if granted, ok := startResp.results["devices"]; ok {
-		if value, ok := granted.Value().(uint32); ok {
-			p.hasKeyboard = value&portalDeviceKeyboard != 0
-			p.hasPointer = value&portalDevicePointer != 0
+type portalMonitor struct {
+	id   uint32
+	size Point
+}
+
+func (p *portalInjector) applyStartResponse(response portalResponse, mask uint32, absolute bool) error {
+	if response.code == 1 {
+		return errors.New("makc: user canceled the desktop portal request")
+	}
+	if response.code != 0 {
+		return fmt.Errorf("makc: portal Start returned code %d", response.code)
+	}
+	// The portal can grant only a subset of the requested devices.
+	if granted, ok := response.results["devices"]; ok {
+		var valid bool
+		mask, valid = granted.Value().(uint32)
+		if !valid {
+			return errors.New("makc: invalid portal device mask")
 		}
-	} else {
-		// Older portals don't return the mask; assume what we asked.
-		p.hasKeyboard = mask&portalDeviceKeyboard != 0
-		p.hasPointer = mask&portalDevicePointer != 0
+	}
+	p.hasKeyboard = mask&portalDeviceKeyboard != 0
+	p.hasPointer = mask&portalDevicePointer != 0
+	if !absolute {
+		return nil
+	}
+	if !p.hasPointer {
+		return unsupported("portal session did not grant pointer access")
+	}
+	value, ok := response.results["streams"]
+	if !ok {
+		return unsupported("portal session did not grant a monitor stream")
+	}
+	var streams []struct {
+		ID         uint32
+		Properties map[string]dbus.Variant
+	}
+	if err := dbus.Store([]any{value.Value()}, &streams); err != nil {
+		return fmt.Errorf("makc: invalid portal streams: %w", err)
+	}
+	if len(streams) != 1 || streams[0].ID == 0 {
+		return unsupported("portal session must provide one valid monitor stream")
+	}
+	stream := streams[0]
+	if source, ok := stream.Properties["source_type"]; ok && source.Value() != uint32(1) {
+		return unsupported("portal stream is not a monitor")
+	}
+	p.monitor = &portalMonitor{id: stream.ID}
+	if value, ok := stream.Properties["size"]; ok {
+		var size struct{ W, H int32 }
+		if err := dbus.Store([]any{value.Value()}, &size); err == nil && size.W > 0 && size.H > 0 {
+			p.monitor.size = Point{X: int(size.W), Y: int(size.H)}
+		}
+	}
+	return nil
+}
+
+func (p *portalInjector) selectMonitor(ctx context.Context, portal dbus.BusObject) error {
+	options := map[string]dbus.Variant{
+		"handle_token": dbus.MakeVariant(makePortalToken("makcmonitor")),
+		"types":        dbus.MakeVariant(uint32(1)),
+		"multiple":     dbus.MakeVariant(false),
+	}
+	var request dbus.ObjectPath
+	if err := portal.CallWithContext(ctx, portalScreenCast+".SelectSources", 0, p.sessionPath, options).Store(&request); err != nil {
+		return fmt.Errorf("makc: portal SelectSources: %w", err)
+	}
+	response, err := p.waitResponse(ctx, request)
+	if err != nil {
+		return fmt.Errorf("makc: portal SelectSources: %w", err)
+	}
+	if response.code != 0 {
+		return fmt.Errorf("makc: portal SelectSources returned code %d", response.code)
 	}
 	return nil
 }
@@ -183,15 +258,16 @@ func (p *portalInjector) Close() error {
 	p.sessionPath = ""
 	p.mu.Unlock()
 
+	var err error
 	if conn != nil && sessionPath != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = conn.Object(portalDestination, sessionPath).CallWithContext(ctx, portalSessionIface+".Close", 0).Store()
+		err = conn.Object(portalDestination, sessionPath).CallWithContext(ctx, portalSessionIface+".Close", 0).Store()
 		cancel()
 	}
 	if conn != nil {
-		_ = conn.Close()
+		err = joinError(err, conn.Close())
 	}
-	return nil
+	return err
 }
 
 // pointerMotion / pointerMotionAbsolute / pointerButton / pointerAxis /
@@ -208,11 +284,10 @@ func (p *portalInjector) pointerMotion(ctx context.Context, dx, dy float64) erro
 }
 
 func (p *portalInjector) pointerMotionAbsolute(ctx context.Context, x, y float64) error {
-	if !p.hasPointer {
-		return errors.New("makc: portal session has no pointer device")
+	if p.monitor == nil {
+		return unsupported("absolute portal movement requires a selected monitor")
 	}
-	// stream argument selects which logical screen; 0 is the first.
-	return p.notify(ctx, "NotifyPointerMotionAbsolute", emptyOptions(), uint32(0), x, y)
+	return p.notify(ctx, "NotifyPointerMotionAbsolute", emptyOptions(), p.monitor.id, x, y)
 }
 
 func (p *portalInjector) pointerButton(ctx context.Context, button MouseButton, state State) error {
@@ -257,16 +332,35 @@ func (p *portalInjector) notify(ctx context.Context, method string, args ...any)
 
 	callCtx, cancel := contextWithFallback(ctx, portalCallTimeout)
 	defer cancel()
+	if err := callCtx.Err(); err != nil {
+		return err
+	}
 
 	prepended := make([]any, 0, len(args)+1)
 	prepended = append(prepended, p.sessionPath)
 	prepended = append(prepended, args...)
 
-	obj := p.conn.Object(portalDestination, dbus.ObjectPath(portalObjectPath))
-	if err := obj.CallWithContext(callCtx, portalRemoteDesktop+"."+method, 0, prepended...).Store(); err != nil {
-		return fmt.Errorf("makc: portal %s: %w", method, err)
+	if err := p.callNotify(callCtx, method, prepended...); err != nil {
+		wrapped := fmt.Errorf("makc: portal %s: %w", method, err)
+		if canceled := callCtx.Err(); canceled != nil && errors.Is(err, canceled) {
+			return &portalUnacknowledged{wrapped}
+		}
+		return wrapped
 	}
 	return nil
+}
+
+// Cancellation of the local reply wait does not withdraw a sent D-Bus call.
+type portalUnacknowledged struct{ error }
+
+func (e *portalUnacknowledged) Unwrap() error { return e.error }
+
+func portalBatchProgress(confirmed int, state State, err error) error {
+	var unacknowledged *portalUnacknowledged
+	if state == Down && errors.As(err, &unacknowledged) {
+		return &batchError{confirmed: confirmed, possibleDown: true, err: err}
+	}
+	return batchProgress(confirmed, err)
 }
 
 func contextWithFallback(parent context.Context, fallback time.Duration) (context.Context, context.CancelFunc) {
@@ -312,13 +406,16 @@ func (r portalResponse) objectPath(name string) (dbus.ObjectPath, error) {
 	if !ok {
 		return "", fmt.Errorf("missing %q in portal response", name)
 	}
-	if path, ok := value.Value().(dbus.ObjectPath); ok {
+	if path, ok := value.Value().(dbus.ObjectPath); ok && path.IsValid() && path != "/" {
 		return path, nil
 	}
 	if raw, ok := value.Value().(string); ok {
-		return dbus.ObjectPath(raw), nil
+		path := dbus.ObjectPath(raw)
+		if path.IsValid() && path != "/" {
+			return path, nil
+		}
 	}
-	return "", fmt.Errorf("unexpected type %T for %q", value.Value(), name)
+	return "", fmt.Errorf("invalid object path for %q (got %T)", name, value.Value())
 }
 
 func (p *portalInjector) callCreateSession(ctx context.Context, portal dbus.BusObject) (dbus.ObjectPath, error) {
@@ -357,11 +454,20 @@ func (p *portalInjector) callStart(ctx context.Context, portal dbus.BusObject) (
 }
 
 func (p *portalInjector) waitResponse(ctx context.Context, request dbus.ObjectPath) (portalResponse, error) {
+	if !request.IsValid() {
+		return portalResponse{}, fmt.Errorf("makc: invalid portal request path %q", request)
+	}
 	for {
 		select {
 		case <-ctx.Done():
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			_ = p.conn.Object(portalDestination, request).CallWithContext(cleanup, portalRequestIface+".Close", 0).Store()
+			cancel()
 			return portalResponse{}, ctx.Err()
-		case sig := <-p.signals:
+		case sig, ok := <-p.signals:
+			if !ok {
+				return portalResponse{}, errors.New("makc: portal signal channel closed")
+			}
 			if sig == nil || sig.Path != request || sig.Name != portalRequestIface+".Response" {
 				continue
 			}

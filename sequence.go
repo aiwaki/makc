@@ -110,12 +110,37 @@ func TextStep(text string, profile TypingProfile) InputStep {
 	return KeyboardStep(profile.Events(text)...)
 }
 
-// Run executes a sequence with this client.
+// Run executes a sequence with this client. On failure it attempts to release
+// confirmed presses that had a matching release in the sequence.
 func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
-	if err := c.ensureReady(ctx); err != nil {
-		return err
+	return c.withInput(ctx, func(ctx context.Context) error {
+		return c.runInput(ctx, sequence.Steps)
+	})
+}
+
+func (c *Client) runInput(ctx context.Context, steps []InputStep) (err error) {
+	var holds inputHolds
+	for _, step := range steps {
+		switch step.Kind {
+		case InputStepMouse:
+			for _, event := range step.Mouse {
+				holds.expect(mouseControl(event))
+			}
+		case InputStepKeyboard:
+			for _, event := range step.Keyboard {
+				holds.expect(keyboardControl(event))
+			}
+		}
 	}
-	for _, step := range sequence.Steps {
+	defer func() {
+		if err != nil {
+			err = joinError(err, holds.release(ctx, c.backend))
+		}
+	}()
+	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		switch step.Kind {
 		case InputStepNone:
 			continue
@@ -123,14 +148,16 @@ func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
 			if len(step.Mouse) == 0 {
 				continue
 			}
-			if err := c.Mouse.Inject(ctx, step.Mouse...); err != nil {
+			if err := sendBatches(ctx, step.Mouse, validateMouseEvent, mousePause, c.backend.InjectMouse,
+				func(event MouseEvent) { holds.confirm(mouseControl(event)) }); err != nil {
 				return err
 			}
 		case InputStepKeyboard:
 			if len(step.Keyboard) == 0 {
 				continue
 			}
-			if err := c.Keyboard.Inject(ctx, step.Keyboard...); err != nil {
+			if err := sendBatches(ctx, step.Keyboard, validateKeyboardEvent, keyboardPause, c.backend.InjectKeyboard,
+				func(event KeyboardEvent) { holds.confirm(keyboardControl(event)) }); err != nil {
 				return err
 			}
 		case InputStepPause:

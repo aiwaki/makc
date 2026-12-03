@@ -4,6 +4,7 @@ import "context"
 
 type systemBackend interface {
 	Close() error
+	capabilities() Capabilities
 
 	MouseInjection() MouseInjectionBackend
 	KeyboardInjection() KeyboardInjectionBackend

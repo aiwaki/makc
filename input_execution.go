@@ -1,0 +1,188 @@
+package makc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// batchError records a confirmed prefix and an optional unacknowledged Down
+// immediately after it, which may still require a matching Up on cleanup.
+type batchError struct {
+	confirmed    int
+	possibleDown bool
+	err          error
+}
+
+func (e *batchError) Error() string { return e.err.Error() }
+func (e *batchError) Unwrap() error { return e.err }
+
+func batchProgress(confirmed int, err error) error {
+	if err == nil || confirmed == 0 {
+		return err
+	}
+	return &batchError{confirmed: confirmed, err: err}
+}
+
+func (c *Client) withInput(ctx context.Context, run func(context.Context) error) error {
+	release, err := c.acquireBackend(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, stop := c.operationContext(ctx)
+	defer stop()
+	select {
+	case c.input <- struct{}{}:
+		defer func() { <-c.input }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return run(ctx)
+}
+
+// sendBatches passes consecutive events directly to the backend and reports
+// their confirmed prefix before handling pauses or propagating errors.
+func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
+	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error, confirm func(T)) error {
+	send := func(batch []T) error {
+		if err := ctx.Err(); err != nil || len(batch) == 0 {
+			return err
+		}
+		err := inject(ctx, batch)
+		if confirm != nil {
+			n := len(batch)
+			if err != nil {
+				n = 0
+				var partial *batchError
+				if errors.As(err, &partial) {
+					n = partial.confirmed
+					if partial.possibleDown {
+						n++
+					}
+					n = min(n, len(batch))
+				}
+			}
+			for _, event := range batch[:n] {
+				confirm(event)
+			}
+		}
+		return err
+	}
+	start := 0
+	for i, event := range events {
+		if err := validate(event); err != nil {
+			return err
+		}
+		if duration, ok := pause(event); ok {
+			if err := send(events[start:i]); err != nil {
+				return err
+			}
+			if err := sleepContext(ctx, duration); err != nil {
+				return err
+			}
+			start = i + 1
+		}
+	}
+	return send(events[start:])
+}
+
+func mousePause(event MouseEvent) (time.Duration, bool) {
+	return event.Duration, event.Kind == MouseEventPause
+}
+
+func keyboardPause(event KeyboardEvent) (time.Duration, bool) {
+	return event.Duration, event.Kind == KeyboardEventPause
+}
+
+type inputControl struct {
+	mouse    bool
+	button   MouseButton
+	key      Key
+	scan     uint16
+	extended bool
+}
+
+func mouseControl(event MouseEvent) (inputControl, State, bool) {
+	return inputControl{mouse: true, button: event.Button}, event.State, event.Kind == MouseEventButton
+}
+
+func keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
+	switch event.Kind {
+	case KeyboardEventKey:
+		return inputControl{key: event.Key}, event.State, true
+	case KeyboardEventScanCode:
+		return inputControl{scan: event.ScanCode, extended: event.Extended}, event.State, true
+	default:
+		return inputControl{}, Up, false
+	}
+}
+
+type inputHolds struct {
+	up    map[inputControl]int
+	held  map[inputControl]int
+	order []inputControl
+}
+
+func (h *inputHolds) expect(control inputControl, state State, ok bool) {
+	if ok && state == Up {
+		if h.up == nil {
+			h.up = make(map[inputControl]int)
+		}
+		h.up[control]++
+	}
+}
+
+func (h *inputHolds) confirm(control inputControl, state State, ok bool) {
+	if !ok {
+		return
+	}
+	if state == Up {
+		if h.up[control] > 0 {
+			h.up[control]--
+		}
+		delete(h.held, control)
+		return
+	}
+	if h.up[control] == 0 || h.held[control] != 0 {
+		return
+	}
+	if h.held == nil {
+		h.held = make(map[inputControl]int)
+	}
+	h.order = append(h.order, control)
+	h.held[control] = len(h.order)
+}
+
+func (h *inputHolds) release(ctx context.Context, backend systemBackend) error {
+	if len(h.held) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	var result error
+	for i := len(h.order) - 1; i >= 0; i-- {
+		control := h.order[i]
+		if h.held[control] != i+1 {
+			continue
+		}
+		var err error
+		switch {
+		case control.mouse:
+			err = backend.SetMouseButton(ctx, control.button, Up)
+		case control.scan != 0:
+			err = backend.InjectKeyboard(ctx, []KeyboardEvent{ScanCodeEvent(control.scan, Up, control.extended)})
+		default:
+			err = backend.SetKey(ctx, control.key, Up)
+		}
+		result = joinError(result, err)
+	}
+	if result != nil {
+		return fmt.Errorf("makc: release held input: %w", result)
+	}
+	return nil
+}

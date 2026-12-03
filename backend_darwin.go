@@ -57,22 +57,10 @@ type darwinBackend struct {
 	mu                 sync.Mutex
 	pressedMouseButton uint32
 
-	// Listener state. listenAPI bundles Quartz/CoreFoundation symbols
-	// resolved lazily on first ListenInput call. tapCallback is the
-	// singleton purego.NewCallback thunk that routes through
-	// activeTapDispatcher (analogous to the Windows hook callback
-	// architecture). activeListener gates against concurrent listeners
-	// because CGEventTap places one tap per port.
-	listenAPIOnce       sync.Once
-	listenAPIErr        error
-	listenAPI           *darwinListenAPI
-	tapCallbackOnce     sync.Once
-	tapCallback         uintptr
-	activeTapDispatcher atomic.Pointer[tapDispatcher]
-	activeListener      atomic.Bool
+	activeListener atomic.Bool
 }
 
-func newSystemBackend(cfg config) (systemBackend, error) {
+func newSystemBackend(_ context.Context, cfg config) (systemBackend, error) {
 	api, err := newDarwinAPI()
 	if err != nil {
 		return nil, err
@@ -126,15 +114,19 @@ func (b *darwinBackend) Close() error {
 		b.api.cfRelease(b.cgSource)
 		b.cgSource = 0
 	}
-	if b.listenAPI != nil && b.listenAPI.commonModesRef != 0 {
-		b.api.cfRelease(b.listenAPI.commonModesRef)
-		b.listenAPI.commonModesRef = 0
-	}
 	return nil
 }
 
 func (b *darwinBackend) MouseInjection() MouseInjectionBackend {
 	return b.mouseInjection
+}
+
+func (b *darwinBackend) capabilities() Capabilities {
+	return Capabilities{
+		RelativeMove: true, AbsoluteMove: true, MouseButtons: true, KeyInput: true,
+		CursorPosition: true, ScreenSize: true, UnicodeText: true,
+		ListenBackends: []ListenBackend{ListenBackendCGEventTap},
+	}
 }
 
 func (b *darwinBackend) KeyboardInjection() KeyboardInjectionBackend {
@@ -196,7 +188,7 @@ func (b *darwinBackend) SetMouseButton(ctx context.Context, button MouseButton, 
 	return b.InjectMouse(ctx, []MouseEvent{MouseButtonEvent(button, state)})
 }
 
-func (b *darwinBackend) InjectMouse(ctx context.Context, events []MouseEvent) error {
+func (b *darwinBackend) InjectMouse(ctx context.Context, events []MouseEvent) (err error) {
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
@@ -210,7 +202,10 @@ func (b *darwinBackend) InjectMouse(ctx context.Context, events []MouseEvent) er
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	for _, event := range events {
+	var confirmed int
+	defer func() { err = batchProgress(confirmed, err) }()
+	for i, event := range events {
+		confirmed = i
 		if err := checkContext(ctx); err != nil {
 			return err
 		}
@@ -256,7 +251,7 @@ func (b *darwinBackend) SetKey(ctx context.Context, key Key, state State) error 
 	return b.InjectKeyboard(ctx, []KeyboardEvent{KeyEvent(key, state)})
 }
 
-func (b *darwinBackend) InjectKeyboard(ctx context.Context, events []KeyboardEvent) error {
+func (b *darwinBackend) InjectKeyboard(ctx context.Context, events []KeyboardEvent) (err error) {
 	if err := checkContext(ctx); err != nil {
 		return err
 	}
@@ -267,7 +262,10 @@ func (b *darwinBackend) InjectKeyboard(ctx context.Context, events []KeyboardEve
 		return err
 	}
 
-	for _, event := range events {
+	var confirmed int
+	defer func() { err = batchProgress(confirmed, err) }()
+	for i, event := range events {
+		confirmed = i
 		if err := checkContext(ctx); err != nil {
 			return err
 		}
@@ -385,7 +383,7 @@ func (b *darwinBackend) postScroll(vertical, horizontal int32) error {
 	if vertical == 0 && horizontal == 0 {
 		return nil
 	}
-	event := b.api.cgEventCreateScrollWheelEvent(b.cgSource, cgScrollEventUnitLine, 2, vertical, horizontal)
+	event := b.api.cgEventCreateScrollWheelEvent(b.cgSource, cgScrollEventUnitLine, 2, vertical, horizontal, 0)
 	if event == 0 {
 		return errors.New("makc: CGEventCreateScrollWheelEvent failed")
 	}
@@ -564,7 +562,9 @@ func checkContext(ctx context.Context) error {
 	}
 }
 
-func newDarwinAPI() (*darwinAPI, error) {
+var newDarwinAPI = sync.OnceValues(loadDarwinAPI)
+
+func loadDarwinAPI() (*darwinAPI, error) {
 	appServices, err := purego.Dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
 		return nil, fmt.Errorf("makc: load ApplicationServices.framework: %w", err)
@@ -608,7 +608,7 @@ func newDarwinAPI() (*darwinAPI, error) {
 	if err := registerDarwinProc(appServices, &api.cgEventCreateMouseEvent, "CGEventCreateMouseEvent"); err != nil {
 		return nil, err
 	}
-	if err := registerDarwinProc(appServices, &api.cgEventCreateScrollWheelEvent, "CGEventCreateScrollWheelEvent"); err != nil {
+	if err := registerDarwinProc(appServices, &api.cgEventCreateScrollWheelEvent, "CGEventCreateScrollWheelEvent2"); err != nil {
 		return nil, err
 	}
 	if err := registerDarwinProc(appServices, &api.cgEventCreateKeyboardEvent, "CGEventCreateKeyboardEvent"); err != nil {
@@ -649,7 +649,7 @@ type darwinAPI struct {
 	cgEventSourceKeyState       func(uint32, uint16) bool
 
 	cgEventCreateMouseEvent         func(uintptr, uint32, cgPoint, uint32) uintptr
-	cgEventCreateScrollWheelEvent   func(uintptr, uint32, uint32, int32, ...any) uintptr
+	cgEventCreateScrollWheelEvent   func(uintptr, uint32, uint32, int32, int32, int32) uintptr
 	cgEventCreateKeyboardEvent      func(uintptr, uint16, bool) uintptr
 	cgEventKeyboardSetUnicodeString func(uintptr, uintptr, *uint16)
 	cgEventPost                     func(uint32, uintptr)

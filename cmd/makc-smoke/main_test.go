@@ -1,11 +1,38 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aiwaki/makc"
 )
+
+func TestParseMovementProfileRejectsOutOfRangeSteps(t *testing.T) {
+	for _, steps := range []int{0, makc.MaxMovementSteps + 1} {
+		if _, err := parseMovementProfile("linear", steps, 0, 0, 0); err == nil {
+			t.Errorf("parseMovementProfile accepted %d steps", steps)
+		}
+	}
+	if _, err := parseMovementProfile("linear", makc.MaxMovementSteps, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrintCapabilitiesUsesConfiguredSupport(t *testing.T) {
+	var out bytes.Buffer
+	printCapabilities(&out, makc.Capabilities{
+		RelativeMove:   true,
+		AbsoluteMove:   true,
+		ListenBackends: []makc.ListenBackend{makc.ListenBackendEvdev},
+	}, makc.ListenBackendRawInput)
+	for _, line := range []string{"cap_relative_move=true", "cap_absolute_move=true", "cap_listen=false", "cap_listen_backends=evdev"} {
+		if !strings.Contains(out.String(), line+"\n") {
+			t.Errorf("missing %q in %s", line, out.String())
+		}
+	}
+}
 
 func TestParseTypingProfile(t *testing.T) {
 	tests := []struct {

@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.3.0] - 2026-12-03
+
+- Added `OpenContext` and `Client.Capabilities` for cancellable startup and
+  capability reporting.
+- Added opt-in absolute Wayland pointer support for a monitor selected through
+  the desktop portal.
+- Paired gestures and sequences attempt to release holds on failure, even
+  when the Wayland portal might have applied a press without replying.
+  Closing a client stops operations and waits for listener cleanup.
+- Windows and macOS listeners reuse process-wide native callbacks across clients.
+- Fixed Windows Raw Input ownership conflicts and mapped absolute input to
+  screen coordinates. macOS listeners now report both scroll axes.
+- Standardized macOS listener reports for left-side modifier keys.
+- Added evdev overrun recovery and the `Listener.Overruns` counter.
+- Linux state queries refresh evdev devices after hot-plug. Unsupported uinput
+  scan codes return an error, and the setup script grants uinput access separately.
+- Bounded movement profile sizes, fixed delay range overflow, and expanded native CI.
+
+**Wayland verification:** Cancellation passed an automated test on a private
+D-Bus session with a test portal. This release has not been tested end to end
+in a live Wayland desktop session. Monitor selection, permission denial, and
+the release of held input still need interactive verification.
+
 ## [0.2.0] - 2026-05-15
 
 Quality pass: cross-platform correctness, performance, and a new Wayland
