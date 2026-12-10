@@ -144,8 +144,10 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         let heading = NSTextField(labelWithString: "Scenario replay")
         heading.font = .systemFont(ofSize: 24, weight: .semibold)
-        status.stringValue = "\(events.count) actions ready"
+        setStatus("\(events.count) actions ready")
         status.textColor = .secondaryLabelColor
+        runButton.setAccessibilityIdentifier("makc.preview.run")
+        stopButton.setAccessibilityIdentifier("makc.preview.stop")
         stopButton.isEnabled = false
         stopButton.keyEquivalent = "\u{1B}"
         runButton.isEnabled = !events.isEmpty
@@ -201,7 +203,7 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
               window.makeFirstResponder(surface) else { return }
         trace.string = ""
         surface.reset()
-        status.stringValue = "Running"
+        setStatus("Running")
         runButton.isEnabled = false
         stopButton.isEnabled = true
         run = Task { @MainActor in
@@ -226,12 +228,17 @@ final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func stop() { finish("Stopped") }
 
+    private func setStatus(_ message: String) {
+        status.stringValue = message
+        status.setAccessibilityLabel(message)
+    }
+
     private func finish(_ message: String) {
         guard let run else { return }
         run.cancel()
         self.run = nil
         surface.release()
-        status.stringValue = message
+        setStatus(message)
         runButton.isEnabled = true
         stopButton.isEnabled = false
     }

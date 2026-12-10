@@ -6,10 +6,22 @@ on:
       - codex/makc-playground
     tags:
       - 'makc-mcp-v*'
+      - 'makc-desktop-mcp-v*'
     paths:
       - '.github/workflows/makc-mcp.yml'
       - 'examples/playground/mcp/**'
       - 'examples/playground/internal/engine/**'
+      - 'examples/playground/native/Observe*.swift'
+      - 'examples/playground/native/Observe*-Info.plist'
+      - 'examples/playground/native/windows/**'
+      - 'examples/playground/native-observer-test.sh'
+      - 'examples/playground/build-windows-observer.ps1'
+      - 'examples/playground/package-desktop-mcp.sh'
+      - 'examples/playground/verify-desktop-mcp.sh'
+      - 'examples/playground/verify-codex-sheet.sh'
+      - 'examples/playground/prepare-desktop-mcp-release.sh'
+      - 'examples/playground/verify-parallels-mcp.mjs'
+      - 'examples/playground/parallels-fixture-relay.mjs'
   pull_request:
     paths:
       - 'examples/playground/**'
@@ -24,6 +36,7 @@ permissions:
 jobs:
   verify:
     name: stdio (${{ matrix.target }})
+    if: ${{ !startsWith(github.ref, 'refs/tags/makc-desktop-mcp-v') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     strategy:
@@ -63,12 +76,72 @@ jobs:
           fi
           mkdir -p dist
           go build -buildvcs=false -mod=readonly -trimpath -o "dist/$ASSET" .
-          MAKC_MCP_BINARY="dist/$ASSET" go test -buildvcs=false -mod=readonly -v ./...
+          MAKC_MCP_BINARY="dist/$ASSET" go test -buildvcs=false -mod=readonly -v .
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
           name: makc-mcp-${{ matrix.target }}
           path: examples/playground/mcp/dist/${{ env.ASSET }}
+          if-no-files-found: error
+
+  desktop-preview:
+    name: Desktop preview (${{ matrix.os }}-${{ matrix.arch }})
+    if: github.ref_type != 'tag' || startsWith(github.ref, 'refs/tags/makc-desktop-mcp-v')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15-intel, os: darwin, arch: amd64, label: macos}
+          - {runner: macos-15, os: darwin, arch: arm64, label: macos}
+          - {runner: windows-2025, os: windows, arch: amd64, label: windows}
+          - {runner: windows-11-arm, os: windows, arch: arm64, label: windows}
+    env:
+      CGO_ENABLED: '0'
+      GOWORK: 'off'
+      ARCHIVE: dist/makc-desktop-mcp-${{ matrix.os }}-${{ matrix.arch }}.zip
+      TARGET_OS: ${{ matrix.os }}
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/playground/mcp/go.mod
+          cache-dependency-path: examples/playground/mcp/go.sum
+      - name: Test native observer bounds without a desktop
+        if: matrix.os == 'darwin' && matrix.arch == 'arm64'
+        run: |
+          swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library -D MAKC_OBSERVE_TEST examples/playground/native/Observe.swift examples/playground/native/ObserveTest.swift -o "$RUNNER_TEMP/observe-test"
+          "$RUNNER_TEMP/observe-test"
+          swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library examples/playground/native/ObserveTextFixture.swift -o "$RUNNER_TEMP/text-fixture"
+          swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library examples/playground/native/ObserveScrollFixture.swift -o "$RUNNER_TEMP/scroll-fixture"
+          swiftc -target "$(uname -m)-apple-macosx14.0" -parse-as-library examples/playground/native/ObserveLargeFixture.swift -o "$RUNNER_TEMP/large-fixture"
+      - name: Compile the Windows observer and test fixture
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: ./examples/playground/build-windows-observer.ps1 -OutputDir (Join-Path $env:RUNNER_TEMP 'desktop-native')
+      - name: Package and verify both executables without opening a desktop
+        shell: bash
+        run: |
+          host="$(go env GOHOSTOS | tr -d '\r')-$(go env GOHOSTARCH | tr -d '\r')"
+          if [[ "$host" != "$TARGET_OS-$TARGET_ARCH" ]]; then
+            echo "Expected a native Go toolchain for $TARGET_OS-$TARGET_ARCH, got $host" >&2
+            exit 1
+          fi
+          if [[ "$TARGET_OS" == windows ]]; then
+            helper="$(cygpath -u "$RUNNER_TEMP")/desktop-native/makc-observe-windows.exe"
+            bash examples/playground/package-desktop-mcp.sh "--windows-$TARGET_ARCH" "$helper" "$ARCHIVE"
+          else
+            bash examples/playground/package-desktop-mcp.sh "$ARCHIVE"
+          fi
+          bash examples/playground/verify-desktop-mcp.sh "$ARCHIVE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}-desktop-preview-${{ matrix.arch }}
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
 
   publish:
@@ -105,3 +178,30 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false \
             --title "makc MCP v$version" --notes-file ../release-notes.md "${files[@]}" SHA256SUMS
+
+  draft-desktop-preview:
+    name: Draft the tested Desktop MCP preview
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/makc-desktop-mcp-v')
+    needs: desktop-preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-desktop-preview-*'
+          path: assets
+          merge-multiple: true
+      - name: Validate release files
+        run: bash examples/playground/prepare-desktop-mcp-release.sh "$GITHUB_REF_NAME" assets > release-notes.md
+      - name: Create a draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: assets
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --latest=false \
+            --title "makc Desktop MCP ${GITHUB_REF_NAME#makc-desktop-mcp-}" \
+            --notes-file ../release-notes.md makc-desktop-mcp-*.zip makc-desktop-mcp-*.zip.sha256
