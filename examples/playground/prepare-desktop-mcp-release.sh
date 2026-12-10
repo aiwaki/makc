@@ -25,9 +25,14 @@ files=(makc-desktop-mcp-*.zip makc-desktop-mcp-*.zip.sha256)
 for target in darwin-amd64 darwin-arm64 windows-amd64 windows-arm64; do
   archive="makc-desktop-mcp-$target.zip"
   [[ -s "$archive" && -s "$archive.sha256" ]] || fail "Missing release files for $target."
+  checksum="$(tr -d '\r' < "$archive.sha256")"
+  recorded="${checksum%% *}"
+  [[ "$recorded" =~ ^[0-9a-f]{64}$ ]] || fail "Invalid SHA-256 record for $archive."
+  # GNU sha256sum marks binary mode with '*'; shasum uses a space for text mode.
+  [[ "$checksum" == "$recorded  $archive" || "$checksum" == "$recorded *$archive" ]] ||
+    fail "Invalid SHA-256 record for $archive."
   calculated="$(shasum -a 256 "$archive")"
-  recorded="$(tr -d '\r' < "$archive.sha256")"
-  [[ "$calculated" == "$recorded" ]] || fail "SHA-256 check failed for $archive."
+  [[ "${calculated%% *}" == "$recorded" ]] || fail "SHA-256 check failed for $archive."
 done
 
 notes="$(awk -v heading="## v$version" '

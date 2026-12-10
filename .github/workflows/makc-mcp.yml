@@ -20,6 +20,7 @@ on:
       - 'examples/playground/verify-desktop-mcp.sh'
       - 'examples/playground/verify-codex-sheet.sh'
       - 'examples/playground/prepare-desktop-mcp-release.sh'
+      - 'examples/playground/test-prepare-desktop-mcp-release.sh'
       - 'examples/playground/verify-parallels-mcp.mjs'
       - 'examples/playground/parallels-fixture-relay.mjs'
   pull_request:
@@ -67,6 +68,9 @@ jobs:
       - name: Check formatting
         if: matrix.target == 'linux-amd64'
         run: test -z "$(gofmt -l ./*.go)"
+      - name: Test Desktop release checksum formats
+        if: matrix.target == 'linux-amd64'
+        run: bash ../test-prepare-desktop-mcp-release.sh
       - name: Build and verify the release binary
         run: |
           host="$(go env GOHOSTOS | tr -d '\r')-$(go env GOHOSTARCH | tr -d '\r')"
