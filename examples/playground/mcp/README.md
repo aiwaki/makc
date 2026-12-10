@@ -40,6 +40,17 @@ args = []
 
 On Windows, use the absolute path to the `.exe`; in JSON spell backslashes as `\\`.
 
+### Smoke test in Codex
+
+1. Check that `codex mcp get makc` points to your installed binary, then open a fresh Codex session.
+2. Open the [Playground](https://aiwaki.github.io/makc/), leave the default scenario and partial-send fault unchanged, and export the JSON.
+3. Give the JSON to Codex and ask it to call `makc_dry_run` with `step_offset: 0`, then `makc_simulate` with the same scenario.
+
+The default scenario plans 6 steps, 7 logical events, and a 180 ms pause.
+The simulated short write stops at index 3 (step 4 in the Playground).
+It accepts 3 events before the stop, recovers with 1 button release, and
+leaves no controls held. No system input is sent.
+
 ## Tools
 
 All tools take the JSON v1 export as a `scenario` **object**, not a path or a JSON-encoded string. To inspect a long scenario, call `makc_dry_run` with no offset first, then request pages:
@@ -78,3 +89,8 @@ Use `partial` for a short write or `cancel` to simulate cancellation at an input
 Any single pause is limited to 5 seconds. Analysis does not wait for pauses. The input frame limit for stdio is 2 MiB.
 
 Dry run and simulation do not confirm native delivery. Real system input is only available through the separate native [`makc-run` command](../README.md#run-on-your-own-desktop). The Windows observer can miss rapidly successive cursor points; live Wayland replay is not qualified. The MCP server does not capture screenshots, observe the desktop, or invoke the native runner.
+
+For development, a separate [desktop preview](DESKTOP.md) can read one
+selected macOS or Windows window and optionally press accessible buttons,
+replace accessible text, or scroll an accessible area. It is not part of the
+headless release.
