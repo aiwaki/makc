@@ -1,5 +1,23 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.2
+
+On macOS, Desktop MCP can now act on eligible controls in an attached
+system Save sheet. The first preview could see the sheet and its Cancel
+button but returned `no_targets`. The observer now checks each control's
+accessibility ancestry against the active sheet. Controls in the covered
+window stay unavailable until the sheet closes.
+
+The live macOS regression test fills a field, opens the system Save
+sheet, presses Cancel, and verifies that the same window returns without
+creating a file. Upgrade the desktop server and native helper together.
+There are no new action opt-ins or changes to Windows action behavior.
+
+See the [setup guide](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.2/examples/playground/mcp/DESKTOP.md)
+for installation and verification. macOS archives are not notarized.
+Linux desktop observation is not included, and live Wayland has not
+been qualified.
+
 ## v0.1.0-preview.1
 
 This is the first preview of `makc-desktop-mcp`. It runs locally over

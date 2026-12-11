@@ -157,8 +157,7 @@ private struct AXSnapshot {
     let elements: [String: [AXUIElement]]
 
     func containsActionTarget(_ element: AXUIElement) -> Bool {
-        guard let focusTarget, let parentWindow = axValue(element, kAXWindowAttribute),
-              CFEqual(parentWindow, window) else { return false }
+        guard let focusTarget else { return false }
         return isInActionScope(element, focusTarget: focusTarget, window: window)
     }
 
@@ -363,8 +362,20 @@ func selectActionFocus<Window: Equatable>(owner: Window, directSheets: [Window],
     return sheet
 }
 
-func actionScopeContains<Window: Equatable>(owner: Window, focusTarget: Window, topLevel: () -> Window?) -> Bool {
-    focusTarget == owner || topLevel() == focusTarget
+func actionScopeContains<Element: Hashable>(_ element: Element, owner: Element, focusTarget: Element,
+                                           shouldContinue: () -> Bool = { true },
+                                           windowOf: (Element) -> Element?, parentOf: (Element) -> Element?) -> Bool {
+    if focusTarget == owner { return shouldContinue() && windowOf(element) == owner }
+    // System Save sheet controls may not report the sheet as their top-level element.
+    var current = element
+    var seen: Set<Element> = [element]
+    for _ in 0..<ObservationTree.maxDepth {
+        guard current != owner, shouldContinue(), let parent = parentOf(current),
+              parent != owner, seen.insert(parent).inserted else { return false }
+        if parent == focusTarget { return true }
+        current = parent
+    }
+    return false
 }
 
 private func axElementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
@@ -374,9 +385,12 @@ private func axElementAttribute(_ element: AXUIElement, _ attribute: String) -> 
     return (value as! AXUIElement)
 }
 
-private func isInActionScope(_ element: AXUIElement, focusTarget: AXUIElement, window: AXUIElement) -> Bool {
-    actionScopeContains(owner: window, focusTarget: focusTarget) {
-        axElementAttribute(element, kAXTopLevelUIElementAttribute)
+private func isInActionScope(_ element: AXUIElement, focusTarget: AXUIElement, window: AXUIElement,
+                             shouldContinue: () -> Bool = { true }) -> Bool {
+    actionScopeContains(element, owner: window, focusTarget: focusTarget, shouldContinue: shouldContinue) {
+        axElementAttribute($0, kAXWindowAttribute)
+    } parentOf: {
+        axElementAttribute($0, kAXParentAttribute)
     }
 }
 
@@ -416,14 +430,15 @@ private func readTree(_ target: ObservationTarget, frame: CGRect, offerActions: 
     }, layer: "accessibility")
     let clock = ContinuousClock()
     let deadline = clock.now + .seconds(2)
+    let withinBudget = { clock.now < deadline }
     let rootChildren = axChildren(window, limit: ObservationTree.maxChildren)
     let sheets = rootChildren.children.filter { (axValue($0, kAXRoleAttribute) as? String) == kAXSheetRole }
-    // AppKit moves AXFocusedWindow to the attached sheet while its controls still report the owner as AXWindow.
+    // AppKit moves AXFocusedWindow to the attached sheet, which belongs to the selected window.
     let focusTarget = selectActionFocus(owner: window, directSheets: sheets, childrenComplete: !rootChildren.incomplete) {
         axElementAttribute($0, kAXWindowAttribute)
     }
     var elements: [String: [AXUIElement]] = [:]
-    let raw = collectTree(from: window, shouldContinue: { clock.now < deadline }) { element, limit in
+    let raw = collectTree(from: window, shouldContinue: withinBudget) { element, limit in
         return CFEqual(element, window) ? rootChildren : axChildren(element, limit: limit)
     } describe: { element, depth in
         let role = axValue(element, kAXRoleAttribute) as? String ?? "AXUnknown"
@@ -437,7 +452,7 @@ private func readTree(_ target: ObservationTarget, frame: CGRect, offerActions: 
         if offerActions, role == kAXButtonRole || role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXScrollAreaRole,
            let id = axValue(element, kAXIdentifierAttribute) as? String, !id.isEmpty, id.utf8.count <= 256 {
             elements[id, default: []].append(element)
-            if let focusTarget, isInActionScope(element, focusTarget: focusTarget, window: window),
+            if let focusTarget, isInActionScope(element, focusTarget: focusTarget, window: window, shouldContinue: withinBudget),
                let candidate = actionCandidate(element, role: role, enabled: enabled, window: window) {
                 node.enabled = true
                 node.elementID = id

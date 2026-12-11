@@ -245,7 +245,9 @@ bash examples/playground/native-observer-test.sh dist/makc-desktop-mcp-preview.z
 ```
 
 Pass an optional second argument such as `'^TestLiveAttachedSheet$'`
-to run just the attached-sheet workflow.
+to run just the attached-sheet workflow. `'^TestLiveSystemSaveSheet$'`
+opens a system Save sheet from the test window, presses Cancel, and
+checks that the owner returns and the destination folder stays empty.
 
 The optional `TestLiveTextEditDocument` also verifies scrolling and exact
 text replacement in an ordinary TextEdit window. It refuses to attach

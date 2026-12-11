@@ -69,11 +69,32 @@ struct ObserveTest {
         precondition(selectActionFocus(owner: owner, directSheets: [sheet], childrenComplete: true) { _ in nil } == nil)
         precondition(selectActionFocus(owner: owner, directSheets: [sheet, unrelated], childrenComplete: true) { _ in owner } == nil)
         precondition(selectActionFocus(owner: owner, directSheets: [owner], childrenComplete: true) { _ in owner } == nil)
-        precondition(actionScopeContains(owner: owner, focusTarget: owner) { preconditionFailure() })
-        precondition(actionScopeContains(owner: owner, focusTarget: sheet) { sheet })
-        precondition(!actionScopeContains(owner: owner, focusTarget: sheet) { owner })
-        precondition(!actionScopeContains(owner: owner, focusTarget: sheet) { unrelated })
-        precondition(!actionScopeContains(owner: owner, focusTarget: sheet) { nil })
+        let button = 1
+        let group = 2
+        let ownerButton = 3
+        let unrelatedButton = 4
+        let orphan = 5
+        let parents = [button: group, group: sheet, sheet: owner, ownerButton: owner, unrelatedButton: unrelated]
+        precondition(actionScopeContains(ownerButton, owner: owner, focusTarget: owner, windowOf: { _ in owner }) { _ in
+            preconditionFailure("An ordinary window should not traverse parents")
+        })
+        precondition(!actionScopeContains(unrelatedButton, owner: owner, focusTarget: owner,
+                                          windowOf: { _ in unrelated }, parentOf: { parents[$0] }))
+        for (candidate, expected) in [(button, true), (ownerButton, false), (unrelatedButton, false), (orphan, false)] {
+            precondition(actionScopeContains(candidate, owner: owner, focusTarget: sheet, windowOf: { _ in
+                preconditionFailure("Sheet controls do not have to report AXWindow")
+            }, parentOf: { parents[$0] }) == expected)
+        }
+        precondition(!actionScopeContains(button, owner: owner, focusTarget: sheet, windowOf: { _ in nil }) {
+            $0 == button ? group : button
+        })
+        precondition(!actionScopeContains(100, owner: owner, focusTarget: sheet, windowOf: { _ in nil }) {
+            $0 == 100 + ObservationTree.maxDepth ? sheet : $0 + 1
+        })
+        precondition(!actionScopeContains(button, owner: owner, focusTarget: sheet, shouldContinue: { false },
+                                          windowOf: { _ in nil }) { _ in
+            preconditionFailure("Parent reads continued past the observation budget")
+        })
 
         let nodes = { (value: Int, depth: Int) in
             ObservationNode(role: "AXButton", label: String(value), depth: depth, enabled: true)
