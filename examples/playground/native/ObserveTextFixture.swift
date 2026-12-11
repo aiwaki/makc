@@ -9,8 +9,12 @@ final class TextObservationFixture: NSObject, NSApplicationDelegate, NSWindowDel
     private let status = NSTextField(labelWithString: "")
     private lazy var confirmation = NSButton(title: "Confirm value", target: self, action: #selector(confirmValue))
     private lazy var sheetButton = NSButton(title: "Open fixture sheet", target: self, action: #selector(openSheet))
+    private lazy var saveButton = NSButton(title: "Open Save dialog", target: self, action: #selector(openSaveDialog))
     private var alert: NSAlert?
     private var sheetResult: NSApplication.ModalResponse?
+    private let saveDirectory = ProcessInfo.processInfo.environment["MAKC_TEST_SAVE_DIR"]
+    private var savePanel: NSSavePanel?
+    private var saveResult: NSApplication.ModalResponse?
     private let probeSheetKeys = ProcessInfo.processInfo.environment["MAKC_TEST_SHEET_KEYS"] == "1"
     private var sheetKeysChecked = false
     private var confirmed: Bool?
@@ -25,10 +29,15 @@ final class TextObservationFixture: NSObject, NSApplicationDelegate, NSWindowDel
         secure.setAccessibilityLabel("Password")
         confirmation.setAccessibilityIdentifier("makc.text.confirm")
         sheetButton.setAccessibilityIdentifier("makc.text.open-sheet")
-        let stack = NSStackView(views: [
+        var views: [NSView] = [
             NSTextField(labelWithString: "Plain text"), plain,
             NSTextField(labelWithString: "Password"), secure, confirmation, sheetButton, status,
-        ])
+        ]
+        if saveDirectory != nil {
+            saveButton.setAccessibilityIdentifier("makc.text.open-save")
+            views.insert(saveButton, at: views.count - 1)
+        }
+        let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -58,6 +67,25 @@ final class TextObservationFixture: NSObject, NSApplicationDelegate, NSWindowDel
     @objc private func confirmValue() {
         confirmed = matchesFixtureText
         refreshStatus()
+    }
+
+    @objc private func openSaveDialog() {
+        guard let saveDirectory, savePanel == nil, alert == nil else { return }
+        guard matchesFixtureText else {
+            confirmed = false
+            refreshStatus()
+            return
+        }
+        let panel = NSSavePanel()
+        panel.directoryURL = URL(fileURLWithPath: saveDirectory, isDirectory: true)
+        panel.nameFieldStringValue = "makc-should-not-save.txt"
+        saveResult = nil
+        savePanel = panel
+        panel.beginSheetModal(for: window) { [weak self] response in
+            self?.savePanel = nil
+            self?.saveResult = response
+            self?.refreshStatus()
+        }
     }
 
     @objc private func openSheet() {
@@ -109,6 +137,10 @@ final class TextObservationFixture: NSObject, NSApplicationDelegate, NSWindowDel
             message = "Password was modified"
         } else if alert != nil {
             message = sheetKeysChecked ? "Fixture sheet open after Return and Escape" : "Fixture sheet open"
+        } else if savePanel != nil {
+            message = "Save dialog open"
+        } else if let saveResult {
+            message = saveResult == .cancel ? "Save canceled" : "Unexpected save result"
         } else if let sheetResult {
             switch sheetResult {
             case .alertFirstButtonReturn: message = "Fixture sheet accepted"

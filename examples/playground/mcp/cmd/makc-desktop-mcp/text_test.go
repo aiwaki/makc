@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/jpeg"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -312,4 +313,61 @@ func TestLiveAttachedSheet(t *testing.T) {
 	}
 	expectStale(t, f.call("makc_press", cancel))
 	t.Log("verified ignored Return and Escape, sheet-only actions, focus return, and stale references")
+}
+
+func TestLiveSystemSaveSheet(t *testing.T) {
+	folder := t.TempDir()
+	t.Setenv("MAKC_TEST_SAVE_DIR", folder)
+	f := startLiveFixture(t, "makc Text Fixture", "makc-text-fixture", "", "--allow-set-text", "--allow-press")
+	checkAction := func(tool string, args any, want string) {
+		t.Helper()
+		r := f.call(tool, args)
+		if r.IsError {
+			t.Fatal(r.Content[0].(*mcp.TextContent).Text)
+		}
+		var receipt actionReceipt
+		parseResult(t, r, &receipt)
+		if receipt.Outcome != want {
+			t.Fatalf("%s outcome = %q, want %q", tool, receipt.Outcome, want)
+		}
+	}
+
+	field := f.ready("Plain text", actionSetText)
+	checkAction("makc_set_text", setTextInput{field, fixtureText}, "verified")
+	owner, before := f.readyCapture(func(o metadata) bool {
+		return findRef(o, "Open Save dialog", actionPress).Ref != ""
+	})
+	open := findRef(owner, "Open Save dialog", actionPress)
+	checkAction("makc_press", open, "accepted")
+	sheet, image := f.readyCapture(func(o metadata) bool {
+		for _, n := range o.Tree.Nodes {
+			if n.Role == "AXSheet" {
+				return findRef(o, "Cancel", actionPress).Ref != ""
+			}
+		}
+		return false
+	})
+	if sheet.WindowID != owner.WindowID || sheet.StartedAt != owner.StartedAt {
+		t.Fatal("the system Save sheet changed the selected window identity")
+	}
+	if bytes.Equal(before.Content[1].(*mcp.ImageContent).Data, image.Content[1].(*mcp.ImageContent).Data) {
+		t.Fatal("the system Save sheet did not change the captured image")
+	}
+	if findRef(sheet, "Open Save dialog", actionPress).Ref != "" || findRef(sheet, "Plain text", actionSetText).Ref != "" {
+		t.Fatal("the disabled owner still has action references while its Save sheet is active")
+	}
+	expectStale(t, f.call("makc_press", open))
+
+	cancel := findRef(sheet, "Cancel", actionPress)
+	checkAction("makc_press", cancel, "accepted")
+	back := f.waitForLabel("Save canceled", "Unexpected save result")
+	if back.WindowID != owner.WindowID || findRef(back, "Cancel", actionPress).Ref != "" {
+		t.Fatal("the Cancel action did not return to the selected owner window")
+	}
+	expectStale(t, f.call("makc_press", cancel))
+	entries, err := os.ReadDir(folder)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("expected an empty save directory after Cancel, found %d entries: %v", len(entries), err)
+	}
+	t.Log("verified exact text, a real system Save sheet, scoped Cancel, and an empty save directory")
 }

@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	desktopVersion   = "0.1.0-preview.1"
+	desktopVersion   = "0.1.0-preview.2"
 	observerProtocol = "makc-observe-protocol 2"
 	maxHelperBytes   = 1024 * 1024
 	maxImageBytes    = 512 * 1024
