@@ -151,7 +151,7 @@ func (m *Mouse) Inject(ctx context.Context, events ...MouseEvent) error {
 }
 
 func (m *Mouse) inject(ctx context.Context, events []MouseEvent) error {
-	return sendBatches(ctx, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
+	return sendBatches(ctx, m.client, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
 }
 
 func (m *Mouse) runPaired(ctx context.Context, events ...MouseEvent) error {
@@ -240,16 +240,19 @@ func validateMouseEvent(event MouseEvent) error {
 }
 
 func sleepContext(ctx context.Context, duration time.Duration) error {
+	return sleepUntil(ctx, duration, nil)
+}
+
+func sleepUntil(ctx context.Context, duration time.Duration, lost <-chan struct{}) error {
 	if duration <= 0 {
-		return nil
-	}
-	if ctx == nil {
-		time.Sleep(duration)
 		return nil
 	}
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
+	ctx = contextOrBackground(ctx)
 	select {
+	case <-lost:
+		return ErrHIDDisconnected
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:

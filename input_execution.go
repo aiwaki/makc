@@ -45,9 +45,17 @@ func (c *Client) withInput(ctx context.Context, run func(context.Context) error)
 	return run(ctx)
 }
 
+func (c *Client) pauseInput(ctx context.Context, duration time.Duration) error {
+	var lost <-chan struct{}
+	if b, ok := c.backend.(*hidBackend); ok {
+		lost = b.link.Done()
+	}
+	return sleepUntil(ctx, duration, lost)
+}
+
 // sendBatches passes consecutive events directly to the backend and reports
 // their confirmed prefix before handling pauses or propagating errors.
-func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
+func sendBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,
 	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error, confirm func(T)) error {
 	send := func(batch []T) error {
 		if err := ctx.Err(); err != nil || len(batch) == 0 {
@@ -84,7 +92,7 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 			if err := send(events[start:i]); err != nil {
 				return err
 			}
-			if err := sleepContext(ctx, duration); err != nil {
+			if err := c.pauseInput(ctx, duration); err != nil {
 				return err
 			}
 			start = i + 1

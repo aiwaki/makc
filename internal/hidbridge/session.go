@@ -84,6 +84,10 @@ func (s *Session) heartbeat(interval time.Duration) {
 	}
 }
 
+// Done closes when renewal stops, including during idle periods when the
+// client has no input commands to report a broken link.
+func (s *Session) Done() <-chan struct{} { return s.done }
+
 // Send reports uncertainty only when an event could have reached the board
 // without a definitive response. It never retries input.
 func (s *Session) Send(ctx context.Context, c Command) (bool, error) {
@@ -123,6 +127,11 @@ func (s *Session) exchange(ctx context.Context, c Command) (bool, error) {
 		return s.port.write(ctx, b)
 	}, packet)
 	if !started {
+		// A missed renewal stops the heartbeat even when the deadline
+		// elapsed before the first byte. Do not leave a usable session.
+		if c.kind == keepAlive {
+			return false, s.disconnect(err)
+		}
 		return false, err
 	}
 	var status byte

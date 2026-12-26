@@ -18,7 +18,10 @@ type fakeHIDLink struct {
 	events []hidbridge.Command
 	send   func(context.Context, int) (bool, error)
 	closed int
+	done   chan struct{}
 }
+
+func (l *fakeHIDLink) Done() <-chan struct{} { return l.done }
 
 func (l *fakeHIDLink) Send(ctx context.Context, cmd hidbridge.Command) (bool, error) {
 	l.events = append(l.events, cmd)
@@ -274,6 +277,37 @@ func TestHIDCloseInterruptsInput(t *testing.T) {
 	wg.Wait()
 	if l.closed != 1 || len(l.events) != 2 || !errors.Is(c.Keyboard.Press(nil, KeyA), ErrClosed) {
 		t.Fatal("bad client shutdown")
+	}
+}
+
+func TestHIDLeaseLossInterruptsPauses(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		pause InputStep
+	}{
+		{"sequence", PauseStep(time.Hour)},
+		{"mouse", MouseStep(MousePauseEvent(time.Hour))},
+		{"keyboard", KeyboardStep(KeyboardPauseEvent(time.Hour))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, l := hidFixture(t)
+			l.done = make(chan struct{})
+			l.send = func(_ context.Context, i int) (bool, error) {
+				if i == 0 {
+					close(l.done)
+					return false, nil
+				}
+				return false, ErrHIDDisconnected
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			err := c.RunSteps(ctx, KeyboardStep(KeyDownEvent(KeyA)), tt.pause, KeyboardStep(KeyUpEvent(KeyA)))
+			var seq *SequenceExecutionError
+			if !errors.As(err, &seq) || seq.StepIndex != 1 || !errors.Is(seq.Err, ErrHIDDisconnected) ||
+				!errors.Is(seq.ReleaseErr, ErrHIDDisconnected) || ctx.Err() != nil {
+				t.Fatalf("loss during pause: %v (ctx: %v)", err, ctx.Err())
+			}
+		})
 	}
 }
 

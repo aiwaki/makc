@@ -142,7 +142,10 @@ transmission may have started but lacks a trustworthy reply sets possibleDown;
 a pre-send cancellation or definitive rejection does not. Never count an
 uncertain Up. Run still attempts releases using its independent cleanup
 context, in reverse order. A lost link must return a release error, not
-pretend neutralization was confirmed. Preserve both causes. Close cancels
+pretend neutralization was confirmed. Pair modifier aliases by physical
+key during execution. If cleanup expires before a release can start, stop
+renewal and attempt END. A failed heartbeat interrupts both step and event
+pauses. Preserve the execution and cleanup errors separately. Close cancels
 client input, stops the heartbeat, attempts bounded END on a healthy link,
 and closes the transport exactly once. Reconnect only by explicitly opening
 a fresh, locally enabled session. No held state survives reconnect.

@@ -355,6 +355,51 @@ func TestHeartbeatAndConcurrentClose(t *testing.T) {
 	}
 }
 
+func TestConcurrentCloseDuringExchange(t *testing.T) {
+	p := new(fakePort)
+	s := openFake(t, p)
+	p.blockRead = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		maybe, err := s.Send(ctx, Key(4, true))
+		if !maybe {
+			err = errors.New("lost pending press")
+		}
+		result <- err
+	}()
+	<-p.blockRead
+	closed := make(chan error, 8)
+	for i := 0; i < cap(closed); i++ {
+		go func() { closed <- s.Close() }()
+	}
+	<-s.stop
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) || !errors.Is(err, ErrDisconnected) {
+		t.Fatalf("interrupted press: %v", err)
+	}
+	for i := 0; i < cap(closed); i++ {
+		if err := <-closed; !errors.Is(err, context.Canceled) || !errors.Is(err, ErrDisconnected) {
+			t.Fatalf("Close lost the exchange failure: %v", err)
+		}
+	}
+	if p.closeCount != 1 || len(p.sent) != 2 {
+		t.Fatal("duplicate close or write after an unacknowledged press")
+	}
+}
+
+func TestHeartbeatTimeoutBeforeWriteInvalidatesSession(t *testing.T) {
+	p := new(fakePort)
+	s := openFake(t, p)
+	s.timeout = 0
+	maybe, err := s.Send(context.Background(), Command{kind: keepAlive})
+	if maybe || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrDisconnected) ||
+		p.closeCount != 1 || len(p.sent) != 1 {
+		t.Fatalf("failed renewal left the session usable: %v", err)
+	}
+}
+
 func TestHandshakeTimeoutAndSequenceExhaustion(t *testing.T) {
 	p := &fakePort{blockRead: make(chan struct{})}
 	if s, err := connect(context.Background(), p, 20*time.Millisecond, time.Hour); s != nil || !errors.Is(err, context.DeadlineExceeded) || p.closeCount != 1 {

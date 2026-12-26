@@ -197,16 +197,16 @@ func (c *Client) runInputStep(ctx context.Context, step InputStep, holds *inputH
 		if len(step.Mouse) == 0 {
 			return nil
 		}
-		return sendBatches(ctx, step.Mouse, nil, mousePause, c.backend.InjectMouse,
+		return sendBatches(ctx, c, step.Mouse, nil, mousePause, c.backend.InjectMouse,
 			func(event MouseEvent) { holds.confirm(mouseControl(event)) })
 	case InputStepKeyboard:
 		if len(step.Keyboard) == 0 {
 			return nil
 		}
-		return sendBatches(ctx, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
+		return sendBatches(ctx, c, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
 			func(event KeyboardEvent) { holds.confirm(holds.keyboardControl(event)) })
 	case InputStepPause:
-		return sleepContext(ctx, step.Duration)
+		return c.pauseInput(ctx, step.Duration)
 	default:
 		return unsupported("unknown input sequence step")
 	}

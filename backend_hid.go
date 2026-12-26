@@ -56,6 +56,7 @@ func hidError(err error) error {
 
 type hidLink interface {
 	Send(context.Context, hidbridge.Command) (uncertain bool, err error)
+	Done() <-chan struct{}
 	Close() error
 }
 
