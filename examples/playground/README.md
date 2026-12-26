@@ -23,7 +23,7 @@ input requires the separate native [makc-run](#run-on-your-own-desktop).
 ## Run from the ZIP
 
 Download `makc-playground.zip` and `makc-playground.zip.sha256` from the
-[Playground release](https://github.com/aiwaki/makc/releases/tag/playground-v1.0.1).
+[Playground release](https://github.com/aiwaki/makc/releases/tag/playground-v1.1.0).
 In the download directory:
 
 ```sh

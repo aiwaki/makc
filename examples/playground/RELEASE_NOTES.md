@@ -1,5 +1,47 @@
 # makc Playground release notes
 
+## v1.1.0: Record a pointer gesture and inspect the step timeline
+
+Open the [Playground](https://aiwaki.github.io/makc/) and choose **Record
+pointer**. Click or drag inside the canvas, then select **Replay on canvas**
+to review the path. **Replace scenario** puts the gesture in the editor.
+**Cancel** keeps your original scenario.
+
+The recorder captures one gesture on the canvas, not keystrokes or activity
+elsewhere on the desktop. Leaving the canvas or switching windows during a
+drag discards it. Coordinates are local to the canvas. Playback draws the
+path without moving the system cursor.
+
+### Find the point of failure
+
+Run the built-in example with **Partial send** selected. The timeline marks
+step 4 as interrupted and the next two steps as skipped. The trace shows
+that the press succeeded, the release failed, and recovery released the
+button. Select a timeline step to jump to its editor.
+
+### Reuse JSON v1
+
+The browser and the offline inspector now share the same scenario decoder.
+Existing JSON v1 files still work. Exporting a pause-only scenario no
+longer retains a fault target for a deleted step. For larger files, the
+[offline inspector](https://github.com/aiwaki/makc/blob/playground-v1.1.0/examples/playground/README.md#inspect-an-exported-scenario)
+can analyze up to 1,024 steps and 1 MiB without waiting for pauses.
+The browser limits remain 64 steps, 64 KiB and 15 seconds of pauses.
+
+### Run the ZIP without Go
+
+Download both files from this release, then run:
+
+```sh
+shasum -a 256 -c makc-playground.zip.sha256
+unzip makc-playground.zip -d playground
+python3 -m http.server 4173 --bind 127.0.0.1 --directory playground
+```
+
+Open [the local Playground](http://127.0.0.1:4173/). The hosted site uses
+the same archive tested in Chromium and WebKit. This release does not
+change the Go module or the native tools.
+
 ## v1.0.1: Build information and native runner link
 
 The header now shows the version of the WASM build it loaded and links
