@@ -2,7 +2,8 @@
 
 The controller is the Go client. The target is the computer receiving USB
 reports. Use an authorized, isolated target. Firmware sources and board
-builds belong in the separate **makc-hid-firmware** repository. The Go
+builds belong in the separate
+[makc-hid-firmware](https://github.com/aiwaki/makc-hid-firmware) repository. The Go
 module neither bundles nor flashes firmware.
 
 ## Compatibility

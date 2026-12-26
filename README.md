@@ -195,8 +195,11 @@ makc.WithInputTag(0xCAFE)
 ### External USB HID companion (experimental)
 
 For an authorized test rig, accessible workstation or KVM, use a board
-running [compatible firmware](docs/hid-firmware.md). Hold its local enable
-switch and open its serial port, not a keyboard or mouse device node.
+that implements the [firmware contract](docs/hid-firmware.md). The
+[makc-hid-firmware](https://github.com/aiwaki/makc-hid-firmware) repository
+contains the Raspberry Pi Pico (RP2040) reference implementation, wiring
+and build instructions. Hold the board's local enable switch and open
+its serial port, not a keyboard or mouse device node.
 
 ```go
 func move(ctx context.Context, port string) error {
