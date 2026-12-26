@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.7.0] - 2026-12-26
+
+- Added the [scenario](scenario/) package and [JSON v1 schema](scenario/v1.schema.json)
+  for offline analysis, compilation and headless simulation. The decoder
+  rejects ambiguous duplicate fields, unexpected step properties and invalid
+  Unicode. Analysis and replay have separate resource limits.
+- Added `makc inspect` with optional target checking, `makc simulate` with
+  virtual time and `makc doctor` for offline environment diagnostics.
+- Added fuzz tests for the document reader and a shared Playground example.
+  The Go library still requires only Go 1.23. Playground and the MCP tools
+  have independent release cycles.
+
+**Verification limits:** HID remains experimental and untested on physical
+hardware. Live Wayland has not been tested end to end.
+
 ## [0.6.0] - 2026-12-26
 
 - Added offline `InputSequence.Preflight` and open-client `Client.Preflight`.

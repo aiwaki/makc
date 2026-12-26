@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "steps": [
+    {"kind": "move", "x": 140, "y": 90, "relative": false},
+    {"kind": "move", "x": 320, "y": 148, "relative": false},
+    {"kind": "pause", "delayMs": 180},
+    {"kind": "mouse", "button": "left", "action": "click"},
+    {"kind": "move", "x": 160, "y": 105, "relative": true},
+    {"kind": "key", "key": "enter", "action": "tap"}
+  ],
+  "fault": {"mode": "partial", "step": 3, "accepted": 1}
+}
