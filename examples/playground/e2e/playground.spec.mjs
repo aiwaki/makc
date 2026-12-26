@@ -101,6 +101,52 @@ async function exportScenario(page, file) {
   return JSON.parse(await readFile(file, "utf8"));
 }
 
+test("pointer take stays local until reviewed, then replays as balanced JSON", async ({ page }, testInfo) => {
+  const record = page.getByRole("button", { name: "Record pointer", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Record pointer" });
+  const pad = dialog.locator("canvas");
+  const use = dialog.getByRole("button", { name: "Replace scenario" });
+  await record.click();
+  await pad.click({ position: { x: 25, y: 30 } });
+  await expect(use).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await assertPlan(page);
+
+  await record.click();
+  const rect = await pad.boundingBox();
+  async function begin() {
+    await page.mouse.move(rect.x + 20, rect.y + 35);
+    await page.mouse.down();
+    await expect(dialog.getByRole("status")).toContainText("Recording");
+  }
+  await begin();
+  await page.mouse.move(rect.x - 1, rect.y + 45);
+  await page.mouse.up();
+  await expect(use).toBeDisabled();
+  await begin();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.mouse.up();
+  await expect(use).toBeDisabled();
+  await begin();
+  await page.mouse.move(rect.x + 150, rect.y + 70, { steps: 5 });
+  await page.mouse.up();
+  await expect(use).toBeEnabled();
+  const replay = dialog.getByRole("button", { name: "Replay on canvas" });
+  await replay.click();
+  await expect(replay).toBeEnabled();
+  await use.click();
+  await expect(dialog).not.toBeVisible();
+  const file = testInfo.outputPath("take.json");
+  const doc = await exportScenario(page, file);
+  expect(doc.fault.mode).toBe("none");
+  expect(doc.steps.filter((step) => step.kind === "mouse").map((step) => step.action)).toEqual(["down", "up"]);
+  expect(doc.steps.every((step) => ["move", "mouse", "pause"].includes(step.kind))).toBe(true);
+  expect(execFileSync(inspect, [file], { encoding: "utf8" })).not.toContain("Warning");
+  await page.getByRole("button", { name: "Run simulation" }).click();
+  await expect(page.getByText("Simulation completed")).toBeVisible();
+  await expect(page.getByText("No held controls")).toBeVisible();
+});
+
 test("pause-only exports drop stale fault targets", async ({ page }, testInfo) => {
   for (const index of [6, 5, 4, 2, 1]) {
     await page.getByRole("button", { name: `Remove step ${index}`, exact: true }).click();

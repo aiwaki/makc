@@ -20,7 +20,7 @@ self.onmessage = ({ data }) => {
     }
     if (data.type === "import") {
       self.makcPlayground.import(data.id, data.payload);
-    } else if (data.type === "plan" || data.type === "run") {
+    } else if (data.type === "plan" || data.type === "run" || data.type === "record") {
       self.makcPlayground[data.type](data.id, JSON.stringify(data.payload));
     }
   } catch (error) {

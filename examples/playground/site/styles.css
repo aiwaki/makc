@@ -216,6 +216,19 @@ h1 { margin: 2px 0 0; font-size: 29px; font-weight: 730; line-height: 1.14; lett
 .event-state { font: 10px var(--mono); text-transform: uppercase; margin-left: 5px; color: var(--muted); }
 .attempt-error { color: var(--error); margin: 2px 0 0; font-size: 11px; overflow-wrap: anywhere; }
 
+#take { width: min(580px, calc(100% - 24px)); padding: 18px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
+#take::backdrop { background: rgb(13 35 27 / 42%); }
+#take header, #take footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#take h2 { font-size: 17px; margin: 0; }
+#take .sandbox-label { color: var(--muted); }
+#take-replay { margin-left: auto; }
+.take-pad { margin-top: 16px; height: clamp(140px, 40vh, 300px); border: 1px solid var(--line); position: relative; background: #f8fbf9; }
+#take-canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+#take-empty { pointer-events: none; position: absolute; inset: 0; display: grid; place-items: center; color: var(--green-dark); font-size: 14px; }
+#take-status { font: 12px var(--mono); color: var(--muted); margin: 10px 0 16px; }
+#take[data-recording="true"] #take-status { color: var(--error); }
+#take[data-recording="true"] .take-pad { border-color: var(--error); }
+
 @media (max-width: 930px) {
   .shell { padding-left: 22px; padding-right: 22px; }
   .workspace-grid { gap: 21px; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); }
@@ -241,6 +254,11 @@ h1 { margin: 2px 0 0; font-size: 29px; font-weight: 730; line-height: 1.14; lett
 }
 
 @media (max-width: 365px) {
+  .workbench-actions, .icon-group { gap: 4px; }
+  .workbench-actions .icon-button { width: 32px; }
+  .workbench-actions .primary-button, #take-use { padding-inline: 8px; }
+  #take { padding: 12px; }
+  #take footer { flex-wrap: wrap; }
   .shell { padding-left: 12px; padding-right: 12px; }
   .brand { gap: 7px; }
   .brand-section { font-size: 12px; }

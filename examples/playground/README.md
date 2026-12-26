@@ -416,6 +416,14 @@ The example scenario's selected fault accepts the first event of a click
 release. Fault step numbers in the interface are one-based; Go indices are
 zero-based. Simulations honor programmed pauses and can be stopped.
 
+**Record pointer** opens a local canvas for one primary click or drag.
+Recording starts on press and stops on release, with a 15-second limit.
+Moving outside the canvas or losing focus discards an unfinished take.
+The browser samples the gesture at most every 50 ms, keeping up to 30
+points including the endpoints. Replay draws those samples on the canvas.
+Only **Replace scenario** changes the editor. Coordinates are canvas-local,
+not mapped to a desktop. No keyboard events are recorded.
+
 The step timeline shows programmed offsets and pause lengths. Select a step
 to focus its editor. Run trace marks interrupted and skipped steps and
 reports elapsed time separately from the planned pauses. The browser,

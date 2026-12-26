@@ -39,6 +39,7 @@
         </div>
         <div class="workbench-actions">
           <div class="icon-group">
+            <button type="button" class="icon-button" id="record-button" title="Record pointer" aria-label="Record pointer" disabled><span class="icon i-mouse" aria-hidden="true"></span></button>
             <button type="button" class="icon-button" id="import-button" title="Import scenario JSON" aria-label="Import scenario JSON"><span class="icon i-upload" aria-hidden="true"></span></button>
             <button type="button" class="icon-button" id="export-button" title="Export scenario JSON" aria-label="Export scenario JSON"><span class="icon i-download" aria-hidden="true"></span></button>
             <button type="button" class="icon-button" id="reset-button" title="Reset to example" aria-label="Reset to example"><span class="icon i-rotate-ccw" aria-hidden="true"></span></button>
@@ -124,5 +125,21 @@
         </section>
       </div>
     </main>
+    <dialog id="take" aria-labelledby="take-title">
+      <header>
+        <h2 id="take-title">Record pointer</h2>
+        <span class="sandbox-label">Canvas only</span>
+      </header>
+      <div class="take-pad">
+        <canvas id="take-canvas" aria-label="Pointer recording area"></canvas>
+        <span id="take-empty">Click or drag</span>
+      </div>
+      <p id="take-status" role="status"></p>
+      <footer>
+        <button type="button" class="secondary-button" id="take-cancel">Cancel</button>
+        <button type="button" class="icon-button" id="take-replay" title="Replay on canvas" aria-label="Replay on canvas" disabled><span class="icon i-play" aria-hidden="true"></span></button>
+        <button type="button" class="primary-button" id="take-use" disabled>Replace scenario</button>
+      </footer>
+    </dialog>
   </body>
 </html>

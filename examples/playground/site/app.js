@@ -1,3 +1,5 @@
+import { pointerRecorder } from "./record.js";
+
 const $ = (selector) => document.querySelector(selector);
 const icon = (name) => `<span class="icon i-${name}" aria-hidden="true"></span>`;
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -43,6 +45,14 @@ let importID = 0;
 let timer;
 
 const worker = new Worker("./worker.js");
+const recorder = pointerRecorder((samples) => {
+  const id = ++serial;
+  worker.postMessage({ type: "record", id, payload: samples });
+  return id;
+}, (doc) => {
+  applyImport(doc);
+  $("#file-status").textContent = "Pointer take loaded";
+});
 worker.addEventListener("message", ({ data }) => {
   if (data.type === "ready") {
     showRelease(data.version);
@@ -54,6 +64,7 @@ worker.addEventListener("message", ({ data }) => {
     let result;
     try { result = JSON.parse(data.data); }
     catch { engineFailed("Invalid response from the simulation engine."); return; }
+    if (recorder.receive(data.id, result)) return;
     if (data.id === activeRun) {
       activeRun = 0;
       stopping = false;
@@ -190,6 +201,7 @@ function setControls() {
     control.disabled = busy || control.dataset.limit === "true";
   }
   $("#import-button").disabled = busy || engine !== "ready" || importID !== 0;
+  $("#record-button").disabled = busy || engine !== "ready" || importID !== 0;
   $("#export-button").disabled = pending || importID !== 0 || !inspection;
   $("#reset-button").disabled = busy;
   $("#add-step").disabled = busy || steps.length >= maxSteps;
