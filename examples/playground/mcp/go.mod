@@ -3,7 +3,7 @@ module github.com/aiwaki/makc/examples/playground/mcp
 go 1.25.0
 
 require (
-	github.com/aiwaki/makc v0.7.0
+	github.com/aiwaki/makc v0.8.0
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	golang.org/x/sys v0.41.0

@@ -317,6 +317,98 @@ func TestLinuxCapabilitiesUseSelectedBackends(t *testing.T) {
 	}
 }
 
+func TestLinuxHotkeyRequiresAdvertisedCodes(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		keys  []Key
+		codes []uint16
+		want  bool
+	}{
+		{"mouse", []Key{KeyEscape}, []uint16{0x110, 0x111}, false},
+		{"other", []Key{KeyEscape}, []uint16{30}, false},
+		{"keyboard", []Key{KeyEscape}, []uint16{1}, true},
+		{makcUInputName, []Key{KeyEscape}, []uint16{1}, false},
+		{"ioctl error", []Key{KeyEscape}, nil, false},
+		{"no modifier", []Key{KeyControl, KeyEscape}, []uint16{1}, false},
+		{"right", []Key{KeyControl, KeyEscape}, []uint16{1, 97}, true},
+		{"wrong side", []Key{KeyLeftControl, KeyEscape}, []uint16{1, 97}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			chord, err := newChord(tt.keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fd, err := unix.Open("/dev/null", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dev := &linuxEvdevDevice{fd: fd, name: tt.name}
+			list := []*linuxEvdevDevice{dev}
+			defer closeLinuxEvdevDevices(list)
+			got, err := selectChordDevices(list, chord, func(actual int) ([linuxKeyBitsLen]byte, error) {
+				if actual != fd {
+					t.Fatal("wrong descriptor")
+				}
+				var bits [linuxKeyBitsLen]byte
+				if tt.codes == nil {
+					return bits, unix.EACCES
+				}
+				for _, code := range tt.codes {
+					bits[code/8] |= 1 << (code % 8)
+				}
+				return bits, nil
+			})
+			if tt.want {
+				if err != nil || len(got) != 1 || got[0] != dev || dev.fd != fd {
+					t.Fatalf("selection: %v, %v", got, err)
+				}
+			} else if !errors.Is(err, ErrUnsupported) || len(got) != 0 || dev.fd != -1 {
+				t.Fatalf("rejected device: %v, %v, fd=%d", got, err, dev.fd)
+			}
+		})
+	}
+}
+
+func TestLinuxHotkeyLostOnParticipatingDisconnect(t *testing.T) {
+	// A second, still-open descriptor must not keep the guard armed.
+	devices := make([]*linuxEvdevDevice, 2)
+	defer closeLinuxEvdevDevices(devices)
+	for i := range devices {
+		var fds [2]int
+		if err := unix.Pipe2(fds[:], unix.O_NONBLOCK|unix.O_CLOEXEC); err != nil {
+			t.Fatal(err)
+		}
+		devices[i] = &linuxEvdevDevice{fd: fds[0], chord: true}
+		if i == 0 {
+			unix.Close(fds[1])
+		} else {
+			defer unix.Close(fds[1])
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	events := make(chan InputEvent)
+	runLinuxEvdevListener(ctx, ListenOptions{Mask: ListenKeyboard}, newListenerStats(), devices, events, done)
+	if err := <-done; !errors.Is(err, ErrHotkeyLost) || devices[0].fd != -1 || devices[1].fd != -1 {
+		t.Fatalf("loss %v: %v", err, devices)
+	}
+}
+
+func TestLinuxHotkeyDoesNotStartOnAutorepeat(t *testing.T) {
+	out := make(chan InputEvent, 2)
+	press := linuxInputEvent{Type: linuxEvKey, Code: 1, Value: 2}
+	for _, guard := range []bool{true, false} {
+		linuxEvdevEvent(&linuxEvdevDevice{chord: guard}, press, ListenOptions{Mask: ListenKeyboard}, newListenerStats(), out)
+		if guard && len(out) != 0 {
+			t.Fatal("repeat reached chord")
+		}
+	}
+	if len(out) != 1 {
+		t.Fatal("ordinary listener lost repeat")
+	}
+}
+
 func TestEvdevResynchronizesAfterOverrun(t *testing.T) {
 	device := &linuxEvdevDevice{fd: 42, relX: 3}
 	stats := newListenerStats()
