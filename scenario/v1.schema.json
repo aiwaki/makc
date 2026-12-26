@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "makc scenario v1",
+  "description": "Offline analysis: 1 MiB, 1024 steps. Replay: 64 KiB, 64 steps, 15000 ms total pause. Use the Go decoder and compiler for byte limits, exact integer syntax, names, fault locations and pause totals.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "steps": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "move"
+              },
+              "x": {
+                "type": "integer",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "y": {
+                "type": "integer",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "relative": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "x",
+              "y"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "pause"
+              },
+              "delayMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5000
+              }
+            },
+            "required": [
+              "kind",
+              "delayMs"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "mouse"
+              },
+              "button": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action": {
+                "enum": [
+                  "click",
+                  "down",
+                  "up"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "button",
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "key"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "action": {
+                "enum": [
+                  "tap",
+                  "down",
+                  "up"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "scroll"
+              },
+              "axis": {
+                "enum": [
+                  "vertical",
+                  "horizontal"
+                ]
+              },
+              "delta": {
+                "type": "integer",
+                "minimum": -12000,
+                "maximum": 12000,
+                "not": {
+                  "const": 0
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "axis",
+              "delta"
+            ]
+          }
+        ]
+      }
+    },
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "partial",
+            "cancel"
+          ]
+        },
+        "step": {
+          "type": "integer"
+        },
+        "accepted": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "if": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "partial",
+              "cancel"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "step"
+        ],
+        "properties": {
+          "step": {
+            "minimum": 0
+          },
+          "accepted": {
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "version",
+    "steps"
+  ]
+}

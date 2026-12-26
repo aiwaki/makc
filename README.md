@@ -418,6 +418,27 @@ go run ./examples/sequence -text "hi"
 
 ---
 
+## Scenario files
+
+The [scenario package](scenario/) reads [JSON v1](scenario/v1.schema.json)
+from the [Playground](https://aiwaki.github.io/makc/). Run these commands
+from the repository root, or install the CLI with
+`go install github.com/aiwaki/makc/cmd/makc@latest`.
+
+```sh
+go run ./cmd/makc inspect -target windows scenario/testdata/playground.json
+go run ./cmd/makc simulate -json scenario/testdata/playground.json
+go run ./cmd/makc doctor
+```
+
+All three commands are offline. Use `-` for stdin. Inspection handles
+1 MiB or 1,024 steps without waiting. Simulation uses a headless client
+with virtual time and enforces 64 KiB, 64 steps and 15 seconds of pauses
+in total. Both cap each pause at 5 seconds. The example deliberately
+interrupts a click, accepts three events and releases the held button.
+This is a successful simulation, not a system delivery test. Human-readable
+positions start at 1; JSON positions start at 0.
+
 ## Diagnostics
 
 `makc-smoke` is a small CLI that opens a backend and reports what it can do
