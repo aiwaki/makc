@@ -369,6 +369,29 @@ func TestLinuxHotkeyRequiresAdvertisedCodes(t *testing.T) {
 	}
 }
 
+func TestLinuxHotkeyChecksEveryTriggerBeforeRegistration(t *testing.T) {
+	devices := []*linuxEvdevDevice{{fd: 3}, {fd: 4}}
+	for _, tt := range []struct {
+		held bool
+		err  error
+	}{{true, nil}, {false, unix.EIO}, {false, nil}} {
+		calls := 0
+		err := checkIdleTrigger(devices, KeyEscape, func(fd int, code uint16) (bool, error) {
+			calls++
+			if code != 1 {
+				t.Fatalf("unexpected key code %d", code)
+			}
+			if fd == 4 {
+				return tt.held, tt.err
+			}
+			return false, nil
+		})
+		if calls != 2 || (err != nil) != (tt.held || tt.err != nil) || (tt.err != nil && !errors.Is(err, tt.err)) {
+			t.Fatalf("check %+v: %d reads, err %v", tt, calls, err)
+		}
+	}
+}
+
 func TestLinuxHotkeyLostOnParticipatingDisconnect(t *testing.T) {
 	// A second, still-open descriptor must not keep the guard armed.
 	devices := make([]*linuxEvdevDevice, 2)
