@@ -1,5 +1,33 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.3
+
+This preview fixes four cases where an action could change the wrong
+value, expose text in a diagnostic, or report a misleading result.
+
+- `makc_set_text` rejects malformed Unicode before the JSON decoder can
+  replace it with U+FFFD. An intentional U+FFFD, valid surrogate pairs,
+  combining marks and an empty string still work.
+- Invalid text arguments now produce a short error without echoing the
+  supplied value. The helper is not called and the reference is not
+  consumed by argument validation.
+- `makc_scroll` checks the measured position even when the helper reports
+  `verified`. A missing measurement or a difference of more than one
+  percentage point requires a new observation. The scroll may already
+  have happened, so do not retry automatically.
+- On macOS, the helper finishes checking the scrollbar's window or sheet
+  before rechecking focus, process identity and snapshot expiry. If any
+  check fails, the helper stops before writing.
+
+**Upgrade both executables together.** The macOS server now requires
+observer protocol 3 and rejects the previous helper at startup. The
+Windows helper protocol and all action opt-ins are unchanged.
+
+See the [setup guide](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.3/examples/playground/mcp/DESKTOP.md).
+macOS archives are not notarized. Native Windows x64 desktop testing is
+pending. Linux desktop observation is not included, and live Wayland has
+not been qualified.
+
 ## v0.1.0-preview.2
 
 On macOS, Desktop MCP can now act on eligible controls in an attached

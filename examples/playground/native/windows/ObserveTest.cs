@@ -437,11 +437,23 @@ internal static class ObserveTest
         {
             var open = new Button { Text = "Open fixture dialog", Left = 25, Top = 25, Width = 180 };
             var status = new Label { Text = "Fixture ready", Left = 25, Top = 65, Width = 250 };
+            var draft = new TextBox { AccessibleName = "Draft text", Left = 25, Top = 105, Width = 250 };
             open.Click += (sender, args) => {
                 if (saveFolder != null)
                 {
+                    // The older relay opens the dialog without filling the draft.
+                    string before = draft.Text;
                     using (var save = StockSaveDialog("Makc Save Test " + title, saveFolder))
-                        status.Text = save.ShowDialog(form) == DialogResult.Cancel ? "Save canceled" : "Unexpected save result";
+                    {
+                        bool canceled = save.ShowDialog(form) == DialogResult.Cancel;
+                        if (!canceled)
+                            status.Text = "Unexpected save result";
+                        else if (before == "" && draft.Text == "")
+                            status.Text = "Save canceled";
+                        else
+                            status.Text = before == "makc unsaved draft" && draft.Text == before
+                                ? "Draft intact; save canceled" : "Unexpected draft";
+                    }
                     return;
                 }
                 using (var dialog = new Form {
@@ -458,6 +470,8 @@ internal static class ObserveTest
                 }
             };
             form.Controls.AddRange(new Control[] { open, status });
+            if (saveFolder != null)
+                form.Controls.Add(draft);
             Application.Run(form);
         }
     }

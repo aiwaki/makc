@@ -43,7 +43,7 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	mismatch := exec.CommandContext(ctx, clientPath, "--helper", helperPath, "--pid", "123", "--title", "Protocol Fixture")
-	mismatch.Env = append(os.Environ(), "MAKC_DESKTOP_TEST_PROTOCOL=999")
+	mismatch.Env = append(os.Environ(), "MAKC_DESKTOP_TEST_PROTOCOL=2")
 	if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
 		t.Fatalf("mismatched helper was not rejected at startup: %v (%s)", err, output)
 	}
@@ -148,6 +148,32 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 	reject(call("makc_set_text", setTextInput{findRef(current, "Button", actionPress), "wrong kind"}), "does not allow")
 	const unicodeText = "Cafe\u0301 \u03bb \U0001f680"
 	set(findRef(current, "Plain field", actionSetText), unicodeText, "verified")
+	// Malformed requests must neither reach the helper nor consume a valid ref.
+	safeRef := findRef(observe(), "Plain field", actionSetText)
+	const marker = "stdio-private-marker"
+	for _, tt := range []struct{ raw, want string }{
+		{`"x\ud800y"`, "Unicode"},
+		{`"x\udc00y"`, "Unicode"},
+		{`["stdio-private-marker"]`, "string"},
+		{`{"key":"stdio-private-marker"}`, "string"},
+		{"8276304", "string"},
+		{"null", "string"},
+		{"", "required"},
+		{`"` + strings.Repeat(marker, 60) + `"`, "1024 UTF-8 bytes"},
+	} {
+		args := map[string]any{"snapshot_id": safeRef.SnapshotID, "ref": safeRef.Ref}
+		if tt.raw != "" {
+			args["text"] = json.RawMessage(tt.raw)
+		}
+		r := call("makc_set_text", args)
+		reject(r, tt.want)
+		data, err := json.Marshal(r)
+		if err != nil || bytes.Contains(data, []byte(marker)) || bytes.Contains(data, []byte("8276304")) {
+			t.Fatal("invalid text error or reflected argument in stdio response")
+		}
+	}
+	const preserved = "\ufffd and \\ud800"
+	set(safeRef, preserved, "verified")
 	set(findRef(observe(), "Plain field", actionSetText), "", "verified")
 	set(findRef(observe(), "Plain field", actionSetText), "fixture-only ambiguous response", "unknown")
 	set(findRef(observe(), "Plain field", actionSetText), "fixture-only sensitive diagnostic", "failure")
@@ -242,7 +268,7 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 		}
 		writes = append(writes, value)
 	}
-	want := []string{unicodeText, "", "fixture-only ambiguous response", "fixture-only sensitive diagnostic", "fixture-only late page"}
+	want := []string{unicodeText, preserved, "", "fixture-only ambiguous response", "fixture-only sensitive diagnostic", "fixture-only late page"}
 	if !slices.Equal(writes, want) || scanner.Err() != nil {
 		t.Fatalf("native fixture received the wrong writes: %q (%v)", writes, scanner.Err())
 	}

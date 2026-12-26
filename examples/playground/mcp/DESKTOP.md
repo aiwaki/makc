@@ -15,11 +15,26 @@ uploads artifacts separately from the headless release. It runs without
 a desktop. Use the live tests below to check capture and actions in an
 interactive session.
 
-The preview uses its own `makc-desktop-mcp-vX.Y.Z-preview.N` tags.
-A matching tag builds four archives and creates a draft prerelease
-only after the version, release notes, and SHA-256 files have been
-checked. It does not publish the draft or change the latest library
-release. See [desktop release notes](DESKTOP_RELEASE_NOTES.md).
+Desktop MCP uses `makc-desktop-mcp-vX.Y.Z-preview.N` for previews and
+`makc-desktop-mcp-vX.Y.Z` for stable versions. Both paths build four
+archives and only create a **draft** after checking the version, release
+notes and SHA-256 files. Only preview drafts are marked as prereleases.
+Neither path publishes the draft or changes the latest library release.
+See [desktop release notes](DESKTOP_RELEASE_NOTES.md).
+
+Before tagging a stable build, record each live check against the actual
+candidate archive (version, digest, OS build, native architecture, result):
+
+- Verify clean extraction and the server/helper pair on each supported
+  platform. Keep headless CI, emulation and native desktop results separate.
+- Exercise the system Save dialog, Cancel, return to the original window,
+  unchanged draft, empty destination, and rejection of expired references.
+- Check a normal application separately from fixtures. Record unsupported
+  controls or steps that required manual input. Confirm that switching
+  focus or replacing the selected window prevents further actions.
+- Include the limits of the tested platforms in the release notes.
+  Windows observation can miss fast intermediate pointer positions. The
+  Linux desktop observer is out of scope and live Wayland is unqualified.
 
 ## Try it with the native test window
 
@@ -29,7 +44,9 @@ notarized; use the local build below if the downloaded binaries are
 blocked. Keep the two executables together after extraction.
 The server checks its sibling observer's
 protocol version before opening its stdio session, without attaching to
-a window or requesting permissions.
+a window or requesting permissions. Starting with `0.1.0-preview.3`, the
+macOS server requires observer protocol 3. Replace both executables
+when upgrading.
 
 To build and smoke-test the preview from a checkout (Swift and Go 1.25+):
 
@@ -168,8 +185,10 @@ Append `--allow-set-text` to independently enable `makc_set_text`. With
 the selected window focused, `makc_observe` labels eligible nodes with
 `"action": "set_text"` and a `ref`. Pass `snapshot_id`, `ref`, and `text`
 to replace that one field's full value. Pass an empty string to clear it.
-`text` is capped at 1,024 UTF-8 bytes and may not contain NUL; a
-single-line field also rejects line breaks.
+`text` must be valid Unicode, is capped at 1,024 UTF-8 bytes and may not
+contain NUL; a single-line field also rejects line breaks. The server
+rejects unpaired JSON surrogates instead of silently substituting U+FFFD.
+Argument errors do not echo the text or consume the reference.
 
 The helper only accepts enabled, editable plain text fields and text
 areas with a unique accessibility identifier. Password and other
@@ -197,9 +216,10 @@ Before scrolling, the helper rechecks the same window and area, including
 its observed position. It changes only that area's vertical scrollbar
 using macOS Accessibility. It does not move the cursor, post a system
 wheel event, or fall back to another window or generic control.
-`verified` includes the measured `position` (within one percentage point
-of the request). An `unverified` or `unknown` outcome calls for a fresh
-observation, not an automatic retry.
+The server checks that a `verified` receipt includes a measured `position`
+within one percentage point of the request. If the receipt contradicts
+the request, the server returns an error and the reference stays consumed.
+As with `unverified` or `unknown`, observe again instead of retrying.
 
 ## Checks
 
@@ -413,6 +433,28 @@ and observes the original window again.
 $env:MAKC_WINDOWS_STOCK_DIALOG = '1'
 go -C examples/playground/mcp test -run '^TestWindows(Owned)?StockDialog$' -count=1 -v ./cmd/makc-desktop-mcp
 ```
+
+### Standalone Windows x64 check
+
+The [offline smoke kit](WINDOWS_SMOKE.md) is pinned to the published
+`0.1.0-preview.2` server and helper. Its Windows Forms fixture is a test
+application, not proof of compatibility with an arbitrary editor. It
+needs neither the Go toolchain nor a remote session on the target PC.
+The separate smoke-kit workflow checks startup and rejection of a
+modified ZIP. It does **not** operate the desktop or publish a release.
+
+Maintainers can build the kit with Go and Bash after compiling the test
+fixture from this checkout with `build-windows-observer.ps1`. The packaging
+script downloads the exact release ZIP, or accepts it as a second argument
+for an offline build. Both paths enforce the same pinned digest.
+
+```sh
+bash examples/playground/package-windows-smoke.sh dist/native/makc-observe-test.exe
+```
+
+The ZIP and SHA-256 file are in `dist/`. For a new candidate, update
+the version and artifact digest together and rerun the live check.
+A preview report does not qualify a later archive.
 
 ### Connect a Mac client to a Parallels guest
 

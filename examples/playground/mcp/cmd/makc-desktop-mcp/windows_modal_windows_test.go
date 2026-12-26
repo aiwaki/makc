@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,30 +14,42 @@ import (
 )
 
 func TestWindowsOwnedModal(t *testing.T) {
-	testWindowsOwnedModal(t, "")
+	testWindowsOwnedModal(t, windowsModalDir(t), "", nil)
 }
 
 func TestWindowsOwnedStockDialog(t *testing.T) {
 	if os.Getenv("MAKC_WINDOWS_STOCK_DIALOG") != "1" {
 		t.Skip("set MAKC_WINDOWS_STOCK_DIALOG=1 to run the owned Windows Save dialog test")
 	}
-	testWindowsOwnedModal(t, t.TempDir())
+	testWindowsOwnedModal(t, windowsModalDir(t), t.TempDir(), nil)
 }
 
-func testWindowsOwnedModal(t *testing.T, saveFolder string) {
+func windowsModalDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv("MAKC_WINDOWS_OBSERVER_TEST_DIR")
 	if dir == "" {
 		t.Skip("set MAKC_WINDOWS_OBSERVER_TEST_DIR to run the Windows modal fixture")
 	}
+	return dir
+}
+
+func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(string)) {
+	t.Helper()
+	stage := func(name string) {
+		t.Log(name)
+		if progress != nil {
+			progress(name)
+		}
+	}
+	stage("select fixture")
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	title := "Makc modal fixture " + filepath.Base(t.TempDir())
 	dialogTitle, closeLabel, doneLabel := title+" Dialog", "Close fixture dialog", "Dialog text exact"
 	fixtureArgs := []string{"--modal-fixture", title}
 	text := fixtureText
 	if saveFolder != "" {
-		dialogTitle, closeLabel, doneLabel = "Makc Save Test "+title, "Cancel", "Save canceled"
+		dialogTitle, closeLabel, doneLabel = "Makc Save Test "+title, "Cancel", "Draft intact; save canceled"
 		fixtureArgs = []string{"--owned-stock-save-fixture", title, saveFolder}
 		text = "makc-owned-save-Cafe\u0301-\u03bb.txt"
 	}
@@ -53,9 +67,14 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = session.Close() })
+		t.Cleanup(func() {
+			if err := session.Close(); err != nil {
+				t.Errorf("close MCP session: %v", err)
+			}
+		})
 		return session
 	}
+	stage("connect MCP")
 	session := connect("--follow-owned-modal", "--with-screenshot")
 	fixed := connect()
 	call := func(s *mcp.ClientSession, tool string, input any) *mcp.CallToolResult {
@@ -78,6 +97,8 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 			}
 			if img, ok := r.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/jpeg" {
 				t.Fatal("expected a scoped JPEG")
+			} else if _, err := jpeg.Decode(bytes.NewReader(img.Data)); err != nil {
+				t.Fatalf("invalid scoped JPEG: %v", err)
 			}
 		}
 		var out windowsSnapshot
@@ -85,12 +106,16 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 		return out
 	}
 	ref := func(o windowsSnapshot, label string, kind actionKind) actionRef {
+		var found actionRef
 		for _, n := range o.Tree.Nodes {
 			if (label == "" || n.Label == label) && n.Action == kind && n.Ref != "" {
-				return actionRef{o.SnapshotID, n.Ref}
+				if found.Ref != "" {
+					t.Fatalf("ambiguous %s target in the fixture", kind)
+				}
+				found = actionRef{o.SnapshotID, n.Ref}
 			}
 		}
-		return actionRef{}
+		return found
 	}
 	editRef := func(o windowsSnapshot) actionRef {
 		if saveFolder == "" {
@@ -117,8 +142,8 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		t.Fatalf("unexpected fixture state: title=%q modal=%t status=%q focused=%t nodes=%+v",
-			out.Title, out.OwnedModal, out.ActionStatus, out.Focused, out.Tree.Nodes)
+		t.Fatalf("unexpected fixture state: modal=%t status=%q focused=%t nodes=%d",
+			out.OwnedModal, out.ActionStatus, out.Focused, len(out.Tree.Nodes))
 		return windowsSnapshot{}
 	}
 	action := func(tool string, input any, want string) {
@@ -134,6 +159,15 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 		}
 	}
 
+	if saveFolder != "" {
+		stage("fill draft")
+		draft := wait(func(o windowsSnapshot) bool {
+			return o.windowSelection == selected && !o.OwnedModal && ref(o, "", actionSetText).Ref != ""
+		})
+		action("makc_set_text", setTextInput{ref(draft, "", actionSetText), "makc unsaved draft"}, "verified")
+		t.Log("verified the draft in the selected window")
+	}
+	stage("open dialog")
 	root := wait(func(o windowsSnapshot) bool {
 		return o.windowSelection == selected && !o.OwnedModal && ref(o, "Open fixture dialog", actionPress).Ref != ""
 	})
@@ -149,6 +183,7 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 		t.Fatalf("fixed selection followed the dialog: %+v", o)
 	}
 	expectStale(t, call(session, "makc_press", open))
+	stage("edit dialog field")
 	action("makc_set_text", setTextInput{editRef(dialog), text}, "verified")
 	if saveFolder != "" {
 		probe := observerCommand(ctx, filepath.Join(dir, "makc-observe-test.exe"), "--check-stock-file-name",
@@ -156,14 +191,26 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 		if output, err := probe.CombinedOutput(); err != nil {
 			t.Fatalf("read back the exact Windows file name: %v (%s)", err, output)
 		}
+		t.Log("verified the system Save dialog and exact Unicode file name")
 	}
+	stage("close dialog")
+	dialogID := dialog.windowSelection
 	dialog = wait(func(o windowsSnapshot) bool {
-		return o.OwnedModal && o.Title == dialogTitle && ref(o, closeLabel, actionPress).Ref != ""
+		return o.OwnedModal && o.windowSelection == dialogID && ref(o, closeLabel, actionPress).Ref != ""
 	})
 	close := ref(dialog, closeLabel, actionPress)
 	action("makc_press", close, "accepted")
-	root = wait(func(o windowsSnapshot) bool {
-		return o.windowSelection == selected && !o.OwnedModal && ref(o, "Open fixture dialog", actionPress).Ref != ""
+	stage("verify owner and cleanup")
+	wait(func(o windowsSnapshot) bool {
+		if o.windowSelection != selected || o.OwnedModal || ref(o, "Open fixture dialog", actionPress).Ref == "" {
+			return false
+		}
+		for _, n := range o.Tree.Nodes {
+			if n.Label == doneLabel {
+				return true
+			}
+		}
+		return false
 	})
 	expectStale(t, call(session, "makc_press", close))
 	if saveFolder != "" {
@@ -171,11 +218,6 @@ func testWindowsOwnedModal(t *testing.T, saveFolder string) {
 		if err != nil || len(files) != 0 {
 			t.Fatalf("the test must not save files: entries=%d error=%v", len(files), err)
 		}
+		t.Log("Cancel confirmed; original draft intact; stale ref rejected; saved_files=0")
 	}
-	for _, n := range root.Tree.Nodes {
-		if n.Label == doneLabel {
-			return
-		}
-	}
-	t.Fatalf("the fixture did not report %q after the dialog closed", doneLabel)
 }

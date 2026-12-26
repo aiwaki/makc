@@ -11,6 +11,13 @@ version="$(awk '$1 == "desktopVersion" && $2 == "=" { gsub(/"/, "", $3); print $
 verify() {
   bash "$demo/prepare-desktop-mcp-release.sh" "makc-desktop-mcp-v$version" "$stage"
 }
+reject() {
+  local script="$1" tag="$2" expected="$3" result
+  if result="$(bash "$script" "$tag" "$stage" 2>&1)" || [[ "$result" != "$expected"* ]]; then
+    printf 'Expected "%s" for %s, got: %s\n' "$expected" "$tag" "$result" >&2
+    exit 1
+  fi
+}
 
 for target in darwin-amd64 darwin-arm64 windows-amd64 windows-arm64; do
   archive="makc-desktop-mcp-$target.zip"
@@ -22,6 +29,25 @@ for target in darwin-amd64 darwin-arm64 windows-amd64 windows-arm64; do
   esac
 done
 verify >/dev/null
+
+# Exercise both release channels without editing the checkout or creating a tag.
+fixture="$stage/demo"
+mkdir -p "$fixture/mcp/cmd/makc-desktop-mcp"
+cp "$demo/prepare-desktop-mcp-release.sh" "$fixture/"
+script="$fixture/prepare-desktop-mcp-release.sh"
+source_file="$fixture/mcp/cmd/makc-desktop-mcp/main.go"
+printf '## v1.2.3\nStable notes\n## v1.2.3-preview.2\nPreview notes\n' > "$fixture/mcp/DESKTOP_RELEASE_NOTES.md"
+printf 'desktopVersion = "1.2.3-preview.2"\n' > "$source_file"
+[[ "$(bash "$script" makc-desktop-mcp-v1.2.3-preview.2 "$stage")" == 'Preview notes' ]]
+reject "$script" makc-desktop-mcp-v1.2.3 'Tag 1.2.3 does not match'
+printf 'desktopVersion = "1.2.3"\n' > "$source_file"
+[[ "$(bash "$script" makc-desktop-mcp-v1.2.3 "$stage")" == 'Stable notes' ]]
+reject "$script" makc-desktop-mcp-v1.2.3-preview.2 'Tag 1.2.3-preview.2 does not match'
+for invalid in 1.2 01.2.3 1.2.3-preview.0 1.2.3-preview.01 1.2.3-rc.1 1.2.3+build; do
+  reject "$script" "makc-desktop-mcp-v$invalid" 'Expected makc-desktop-mcp-v'
+done
+printf 'desktopVersion = "1.2.4"\n' > "$source_file"
+reject "$script" makc-desktop-mcp-v1.2.4 'Missing Desktop MCP release notes'
 
 archive=makc-desktop-mcp-windows-amd64.zip
 calculated="$(shasum -a 256 "$archive")"

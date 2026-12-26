@@ -52,6 +52,46 @@ func TestScrollToolAndPositionRange(t *testing.T) {
 	}
 }
 
+func TestScrollReceiptMatchesRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		position float64
+		response string
+		valid    bool
+	}{
+		{"wrong position", 0.8, `{"outcome":"verified","position":0.2}`, false},
+		{"no measurement", 0.8, `{"outcome":"verified"}`, false},
+		{"out of range", 1, `{"outcome":"verified","position":1.001}`, false},
+		{"too far", 0.7, `{"outcome":"verified","position":0.7101}`, false},
+		{"within tolerance", 0.8, `{"outcome":"verified","position":0.795}`, true},
+		{"boundary", 0, `{"outcome":"verified","position":0.01}`, true},
+		{"unverified", 0.8, `{"outcome":"unverified","position":0.2}`, true},
+		{"unknown", 0.8, `{"outcome":"unknown"}`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := new(mcp.ServerSession)
+			state := observations{gate: make(chan struct{}, 1), latest: &snapshot{
+				owner: owner, id: "snapshot", expires: time.Now().Add(time.Minute),
+				elements: map[string]elementAction{"area": {id: "pane", kind: actionScroll}},
+			}}
+			count := 0
+			call := func() error {
+				_, _, err := state.runAction(t.Context(), func(context.Context, string, []byte) ([]byte, error) {
+					count++
+					return []byte(tt.response), nil
+				}, owner, actionRef{"snapshot", "area"}, actionScroll, actionPayload{Position: &tt.position})
+				return err
+			}
+			if err := call(); tt.valid != (err == nil) || err != nil && !strings.Contains(err.Error(), "observe again") {
+				t.Fatalf("unexpected receipt handling: %v", err)
+			}
+			if err := call(); err == nil || !strings.Contains(err.Error(), "snapshot is not current") || count != 1 {
+				t.Fatalf("scroll ref was not consumed: %v (dispatched %d times)", err, count)
+			}
+		})
+	}
+}
+
 func TestLiveScrollMovesOnlySelectedViewport(t *testing.T) {
 	f := startLiveFixture(t, "makc Scroll Fixture", "makc-scroll-fixture", "", "--allow-scroll")
 	f.ready("Main pane", actionScroll)

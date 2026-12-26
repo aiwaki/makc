@@ -33,7 +33,7 @@ func run() error {
 	if slices.Equal(args, []string{"--protocol-version"}) {
 		version := os.Getenv("MAKC_DESKTOP_TEST_PROTOCOL")
 		if version == "" {
-			version = "2"
+			version = "3"
 		}
 		fmt.Fprintln(os.Stdout, "makc-observe-protocol", version)
 		return nil

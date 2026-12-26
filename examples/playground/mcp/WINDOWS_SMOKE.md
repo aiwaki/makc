@@ -1,0 +1,42 @@
+# Desktop MCP Windows x64 smoke test
+
+This kit exercises the published **0.1.0-preview.2** server and helper on
+an unlocked Windows 11 x64 desktop with English system dialogs. It uses
+a disposable Windows Forms window and the real Windows Save dialog. It
+does not drive Notepad, attach to existing apps, or require RDP, Go, an
+administrator account, a compiler or an internet connection.
+
+1. Extract the **whole** kit into a new writable local folder. Leave
+   `support` and the ZIP inside it intact. Do not run from inside the ZIP.
+2. Double-click `makc-smoke.exe`. Leave the test window in front. Do not
+   type, click Save or switch windows. If Windows blocks the unsigned
+   test utility, stop and report the message; do not lower security settings.
+3. Read the console and keep the new `makc-result-*.json` next to the
+   program. Only `PASS_NATIVE_X64` means the complete native test passed.
+   On failure, include the console diagnostic with the report after
+   checking it for private paths. For a retry, run the program again.
+
+The launcher verifies both SHA-256 digests, extracts only the two release
+executables into a fresh temporary directory and checks their version
+and protocol. The client talks to the server over local MCP stdio.
+It verifies a draft, opens Save, checks the owned dialog and JPEG, edits
+the Unicode file name, reads it back via UI Automation and presses Cancel.
+It checks that the original draft is intact, old references are rejected
+and the destination directory is empty **before** cleanup. The disposable
+window never writes a document, even on unexpected acceptance; a positive
+Cancel result is required independently of the empty directory.
+
+The report contains test metadata, not screenshots, window trees, paths
+or typed text. There is no upload. The kit is a separate test artifact,
+not an update to the release. The original ZIP in `support` includes the
+Go and dependency license notices.
+
+## Diagnostics
+
+- `makc-smoke.exe --preflight`: verify files, startup and protocol only
+  (no GUI). A successful result is `PREFLIGHT_ONLY`.
+- `makc-smoke.exe --emulated`: exercise the x64 build on Windows ARM64.
+  A successful result is `EMULATED_ONLY`, never native qualification.
+
+Exit code 0 means the selected mode succeeded, 1 means failure and 2
+means invalid arguments. A missing report is not evidence of success.
