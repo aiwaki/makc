@@ -11,11 +11,19 @@ import (
 )
 
 const (
-	version   = "0.1.0"
+	version   = "0.2.0"
 	frameSize = 2 * 1024 * 1024
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		if len(os.Args) == 2 && os.Args[1] == "--version" {
+			fmt.Fprintln(os.Stdout, "makc-mcp", version)
+			return
+		}
+		fmt.Fprintln(os.Stderr, "Usage: makc-mcp [--version]")
+		os.Exit(2)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))

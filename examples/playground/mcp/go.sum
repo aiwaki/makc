@@ -1,3 +1,5 @@
+github.com/aiwaki/makc v1.0.0 h1:wxeoNtYXZX7k8TcxljNtCa61iADwBQlEHtsa43V8Xfo=
+github.com/aiwaki/makc v1.0.0/go.mod h1:8XXFLWdE4Nhzhi7ZocbjN3hzjl5Je8XPnEKrrLWOeRg=
 github.com/ebitengine/purego v0.10.0 h1:QIw4xfpWT6GWTzaW5XEKy3HXoqrJGx1ijYHzTF0/ISU=
 github.com/ebitengine/purego v0.10.0/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=
 github.com/godbus/dbus/v5 v5.2.2 h1:TUR3TgtSVDmjiXOgAAyaZbYmIeP3DPkld3jgKGV8mXQ=

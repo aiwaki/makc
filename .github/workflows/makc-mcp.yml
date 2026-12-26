@@ -9,8 +9,9 @@ on:
       - 'makc-desktop-mcp-v*'
     paths:
       - '.github/workflows/makc-mcp.yml'
+      - '.github/workflows/desktop-windows-smoke.yml'
+      - 'examples/playground/package-windows-smoke.sh'
       - 'examples/playground/mcp/**'
-      - 'examples/playground/internal/engine/**'
       - 'examples/playground/native/Observe*.swift'
       - 'examples/playground/native/Observe*-Info.plist'
       - 'examples/playground/native/windows/**'
@@ -27,6 +28,7 @@ on:
     paths:
       - 'examples/playground/**'
       - '.github/workflows/makc-mcp.yml'
+      - '.github/workflows/desktop-windows-smoke.yml'
       - '**.go'
       - 'go.mod'
       - 'go.sum'
@@ -47,7 +49,7 @@ jobs:
           - {runner: ubuntu-24.04, target: linux-amd64}
           - {runner: ubuntu-24.04-arm, target: linux-arm64}
           - {runner: macos-15-intel, target: darwin-amd64}
-          - {runner: macos-15, target: darwin-arm64}
+          - {runner: macos-26, target: darwin-arm64}
           - {runner: windows-2025, target: windows-amd64, extension: .exe}
           - {runner: windows-11-arm, target: windows-arm64, extension: .exe}
     defaults:
@@ -98,7 +100,7 @@ jobs:
       matrix:
         include:
           - {runner: macos-15-intel, os: darwin, arch: amd64, label: macos}
-          - {runner: macos-15, os: darwin, arch: arm64, label: macos}
+          - {runner: macos-26, os: darwin, arch: arm64, label: macos}
           - {runner: windows-2025, os: windows, arch: amd64, label: windows}
           - {runner: windows-11-arm, os: windows, arch: arm64, label: windows}
     env:
@@ -148,6 +150,10 @@ jobs:
             ${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
 
+  smoke-kit:
+    needs: desktop-preview
+    uses: ./.github/workflows/desktop-windows-smoke.yml
+
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/makc-mcp-v')
     needs: verify
@@ -186,7 +192,7 @@ jobs:
   draft-desktop-release:
     name: Draft the tested Desktop MCP release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/makc-desktop-mcp-v')
-    needs: desktop-preview
+    needs: [desktop-preview, smoke-kit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -198,6 +204,10 @@ jobs:
           pattern: '*-desktop-preview-*'
           path: assets
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-smoke-kit-windows-x64
+          path: assets
       - name: Validate release files
         run: bash examples/playground/prepare-desktop-mcp-release.sh "$GITHUB_REF_NAME" assets > release-notes.md
       - name: Create a draft without publishing
@@ -212,4 +222,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
             --title "makc Desktop MCP ${GITHUB_REF_NAME#makc-desktop-mcp-}" \
-            --notes-file ../release-notes.md makc-desktop-mcp-*.zip makc-desktop-mcp-*.zip.sha256
+            --notes-file ../release-notes.md makc-desktop-mcp-*.zip makc-desktop-mcp-*.zip.sha256 \
+            makc-smoke-windows-x64-*.zip makc-smoke-windows-x64-*.zip.sha256

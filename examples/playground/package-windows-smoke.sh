@@ -3,26 +3,23 @@ set -euo pipefail
 
 demo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="$demo/../../dist"
-version=0.1.0-preview.2
+version="$(awk '$1 == "desktopVersion" && $2 == "=" { gsub(/"/, "", $3); print $3 }' \
+  "$demo/mcp/cmd/makc-desktop-mcp/main.go")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]] || exit 1
 asset=makc-desktop-mcp-windows-amd64.zip
-sha=72c8df28b607123177ec1a15f54cc546e819e9edf167e69e96554e3cb8e8aa95
 kit=makc-smoke-windows-x64-$version
-if [[ $# -lt 1 || $# -gt 2 || ! -f "$1" ]]; then
-  echo "Usage: package-windows-smoke.sh path/to/makc-observe-test.exe [path/to/$asset]" >&2
+if [[ $# != 3 || ! -f "$1" || ! -f "$2" || ! "$3" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "Usage: package-windows-smoke.sh path/to/makc-observe-test.exe path/to/$asset expected-sha256" >&2
   exit 2
 fi
+sha="$3"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$kit/support" "$out"
 fixture="$stage/$kit/support/makc-observe-test.exe"
 archive="$stage/$kit/support/$asset"
 cp "$1" "$fixture"
-if [[ $# == 2 ]]; then
-  cp "$2" "$archive"
-else
-  curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 \
-    "https://github.com/aiwaki/makc/releases/download/makc-desktop-mcp-v$version/$asset" -o "$archive"
-fi
+cp "$2" "$archive"
 digest() {
   if command -v sha256sum >/dev/null; then
     sha256sum "$1" | awk '{print $1}'

@@ -1,5 +1,31 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.4
+
+Before selecting a window, run `makc-desktop-mcp --check-install` next
+to the bundled observer. A successful check prints JSON with the server
+version, OS, binary architecture and observer protocol. It does not open
+a window, capture the screen, request permissions or test live actions.
+Verify the archive's SHA-256 before extraction.
+
+Action receipts now include `next_tool: "makc_observe"`. Every action
+consumes its snapshot. A dialog can open even when a macOS press returns
+`unknown`. Observe again and check the new window state. Do not retry
+automatically. No new actions or permissions are enabled.
+
+The separate Windows x64 smoke kit now contains this release's Windows
+x64 ZIP. On an unlocked Windows 11 x64 desktop with English dialogs,
+extract the kit and run `makc-smoke.exe` without Go or RDP.
+Only `PASS_NATIVE_X64` counts as a live fixture pass. Preflight checks,
+emulation and a fixture pass do not establish compatibility with a
+normal application. See the [test guide](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.4/examples/playground/mcp/WINDOWS_SMOKE.md).
+
+This is a preview, not a live desktop qualification. Native Windows x64
+testing is pending, and macOS archives are not notarized. Windows can
+miss intermediate pointer positions. Linux desktop observation is not
+included and live Wayland has not been verified.
+[Setup and qualification checklist](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.4/examples/playground/mcp/DESKTOP.md).
+
 ## v0.1.0-preview.3
 
 This preview fixes four cases where an action could change the wrong

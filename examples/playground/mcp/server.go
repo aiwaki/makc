@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/aiwaki/makc"
-	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/aiwaki/makc/scenario"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -58,6 +57,7 @@ type plannedStep struct {
 	StepIndex  int    `json:"step_index"`
 	Kind       string `json:"kind"`
 	EventCount int    `json:"event_count"`
+	StartMS    int64  `json:"start_ms" jsonschema:"Total programmed pause time before this step, in milliseconds from the start of the scenario."`
 	PauseMS    int64  `json:"pause_ms"`
 }
 
@@ -104,9 +104,9 @@ func newServer(logger *slog.Logger) *mcp.Server {
 }
 
 func addTool[T any](s *mcp.Server, name, description string, paged, replay bool, run func(context.Context, arguments, int) (T, string, error)) {
-	stepLimit := engine.MaxAnalysisSteps
+	stepLimit := scenario.MaxAnalysisSteps
 	if replay {
-		stepLimit = engine.MaxSteps
+		stepLimit = scenario.MaxSteps
 	}
 	var contract jsonschema.Schema
 	if err := json.Unmarshal([]byte(scenario.Schema()), &contract); err != nil {
@@ -136,7 +136,7 @@ func addTool[T any](s *mcp.Server, name, description string, paged, replay bool,
 			err = ctx.Err()
 		}
 		if err != nil {
-			problem := engine.DescribeError(err)
+			problem := scenario.DescribeError(err)
 			d := &diagnostic{Message: brief(problem.Message), StepIndex: index(problem.Step)}
 			summary := d.Message
 			if d.StepIndex != nil {
@@ -196,12 +196,12 @@ func decodeArguments(raw json.RawMessage, paged bool) (arguments, int, error) {
 	return args, offset, nil
 }
 
-func inspect(raw json.RawMessage) ([]engine.Step, makc.SequencePlan, error) {
-	steps, err := engine.ReadAnalysisScenario(bytes.NewReader(raw))
+func inspect(raw json.RawMessage) ([]scenario.Step, makc.SequencePlan, error) {
+	steps, err := scenario.ReadAnalysisScenario(bytes.NewReader(raw))
 	if err != nil {
 		return nil, makc.SequencePlan{}, err
 	}
-	inspection, err := engine.InspectAnalysis(steps)
+	inspection, err := scenario.InspectAnalysis(steps)
 	return steps, inspection.Plan, err
 }
 
@@ -235,9 +235,15 @@ func plan(_ context.Context, args arguments, offset int) (dryRun, string, error)
 		offset = min(offset, len(steps))
 		end := min(offset+pageSize, len(steps))
 		page := make([]plannedStep, 0, end-offset)
-		for i := offset; i < end; i++ {
-			step := p.Steps[i]
-			page = append(page, plannedStep{i, steps[i].Kind, step.EventCount, step.PauseDuration.Milliseconds()})
+		var elapsed time.Duration
+		for i, step := range p.Steps[:end] {
+			if i >= offset {
+				page = append(page, plannedStep{
+					StepIndex: i, Kind: steps[i].Kind, EventCount: step.EventCount,
+					StartMS: elapsed.Milliseconds(), PauseMS: step.PauseDuration.Milliseconds(),
+				})
+			}
+			elapsed += step.PauseDuration
 		}
 		out.Steps = &page
 		if end < len(steps) {
@@ -248,14 +254,14 @@ func plan(_ context.Context, args arguments, offset int) (dryRun, string, error)
 }
 
 func simulate(ctx context.Context, args arguments, _ int) (simulation, string, error) {
-	doc, err := engine.ReadDocument(bytes.NewReader(args.Scenario))
+	doc, err := scenario.ReadDocument(bytes.NewReader(args.Scenario))
 	if err != nil {
 		return simulation{}, "", err
 	}
 	fault := doc.SimulationFault()
 	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
-	trace, err := engine.Simulate(ctx, doc.Steps, fault)
+	trace, err := scenario.Simulate(ctx, doc.Steps, fault)
 	if ctx.Err() != nil {
 		return simulation{}, "", ctx.Err()
 	}
@@ -273,7 +279,7 @@ func simulate(ctx context.Context, args arguments, _ int) (simulation, string, e
 	return out, summary, nil
 }
 
-func simulationOf(trace engine.Trace) simulation {
+func simulationOf(trace scenario.Trace) simulation {
 	out := simulation{
 		Outcome: trace.Outcome, FailedStep: index(trace.FailedStep), Error: brief(trace.Error),
 		FailedEvent: index(trace.Report.FailedEvent), CompletedSteps: trace.Report.CompletedSteps,

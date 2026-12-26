@@ -2,15 +2,7 @@ name: Desktop MCP smoke kit
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/desktop-windows-smoke.yml'
-      - 'examples/playground/package-windows-smoke.sh'
-      - 'examples/playground/native/windows/ObserveTest.cs'
-      - 'examples/playground/build-windows-observer.ps1'
-      - 'examples/playground/mcp/WINDOWS_SMOKE.md'
-      - 'examples/playground/mcp/cmd/makc-desktop-mcp/**'
-      - 'examples/playground/mcp/go.*'
+  workflow_call:
 
 permissions:
   contents: read
@@ -28,21 +20,36 @@ jobs:
       - name: Build test fixture
         shell: pwsh
         run: ./examples/playground/build-windows-observer.ps1 -OutputDir dist/native
-      - name: Bundle the published preview and the standalone test
+      - name: Fetch the tested x64 package from this run
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-desktop-preview-amd64
+          path: dist
+      - name: Build a local candidate for manual checks
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
-        run: bash examples/playground/package-windows-smoke.sh dist/native/makc-observe-test.exe
+        run: bash examples/playground/package-desktop-mcp.sh --windows-amd64 dist/native/makc-observe-windows.exe
+      - name: Bundle the tested x64 package and the standalone test
+        shell: bash
+        run: |
+          archive=dist/makc-desktop-mcp-windows-amd64.zip
+          bash examples/playground/package-windows-smoke.sh dist/native/makc-observe-test.exe \
+            "$archive" "$(awk '{print $1}' "$archive.sha256")"
       - name: Preflight only (no interactive desktop)
         shell: pwsh
         run: |
           $zip = Get-Item dist/makc-smoke-windows-x64-*.zip
+          $expected = (Get-FileHash dist/makc-desktop-mcp-windows-amd64.zip).Hash
           $dest = Join-Path $env:RUNNER_TEMP 'smoke kit'
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dest
           Set-Location (Join-Path $dest $zip.BaseName)
           & .\makc-smoke.exe --preflight
           if ($LASTEXITCODE -ne 0) { throw 'Preflight failed' }
           $result = Get-Content makc-result-*.json -Raw | ConvertFrom-Json
-          if ($result.Result -ne 'PREFLIGHT_ONLY' -or $result.NativeMachine -ne 'AMD64') {
-            throw 'Unexpected platform or result'
+          if ($result.Result -ne 'PREFLIGHT_ONLY' -or $result.NativeMachine -ne 'AMD64' -or
+              $result.ArchiveSHA256 -ne $expected -or $zip.BaseName -ne "makc-smoke-windows-x64-$($result.Version)") {
+            throw 'Unexpected archive, version, platform or result'
           }
           Add-Content -LiteralPath support/makc-desktop-mcp-windows-amd64.zip -Value 'corrupt'
           $log = & .\makc-smoke.exe --preflight

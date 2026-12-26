@@ -299,6 +299,18 @@ func TestPackagedDesktopStartup(t *testing.T) {
 	if out, err := version.Output(); err != nil || strings.TrimSpace(string(out)) != "makc-desktop-mcp "+desktopVersion {
 		t.Fatalf("packaged version: %q (%v)", out, err)
 	}
+	check := observerCommand(ctx, binary, "--check-install")
+	check.Dir = t.TempDir()
+	out, err := check.CombinedOutput()
+	var got installReport
+	want := installReport{Version: desktopVersion, OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: expectedProtocol()}
+	if err != nil || json.Unmarshal(out, &got) != nil || got != want {
+		t.Fatalf("packaged install check: %q (%v)", out, err)
+	}
+	mixed := observerCommand(ctx, binary, "--check-install", "--allow-press")
+	if out, err := mixed.Output(); err == nil || len(out) != 0 {
+		t.Fatalf("install check accepted action options: %q (%v)", out, err)
+	}
 	checkPackagedActionPermissions(t, binary, args)
 }
 

@@ -1,7 +1,7 @@
 # Scenario MCP: text-redaction regression results
 
-Scope: the offline tools in `examples/playground/mcp` consuming the shared
-JSON v1 scenario package. This is a focused security regression test, not
+Scope: makc MCP v0.2.0 in `examples/playground/mcp`, consuming the published
+makc v1.0.0 JSON v1 package. This is a focused security regression test, not
 a dependency scan, an audit of the host agent or a Desktop MCP test.
 
 `TestSecurityScenarioTextRedaction` sends a synthetic text marker through
@@ -15,9 +15,9 @@ log after the sessions close. The marker must not appear in any of them.
 | Simulate, partial write and cancellation | Completed, failed and canceled traces respectively | 3 passed |
 | Oversized text step, one call per tool | Structured tool errors without input text | 3 passed |
 
-Local verification: three runs under the race detector on Apple Silicon.
-The full MCP suite, including the subprocess cancellation and session reuse
-test, also passed without cgo on macOS ARM64 and on amd64 through Rosetta.
+Local verification: three shuffled runs under the race detector on Apple
+Silicon, including subprocess cancellation, session reuse and timeline
+offsets at the 1,024-step analysis limit.
 
 From `examples/playground/mcp`:
 

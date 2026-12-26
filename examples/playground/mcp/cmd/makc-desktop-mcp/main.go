@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	desktopVersion   = "0.1.0-preview.3"
+	desktopVersion   = "0.1.0-preview.4"
 	observerProtocol = "makc-observe-protocol 3"
 	maxHelperBytes   = 1024 * 1024
 	maxImageBytes    = 512 * 1024
@@ -306,11 +306,16 @@ func defaultObserverPath() (string, error) {
 	return filepath.Join(filepath.Dir(binary), name), nil
 }
 
+func expectedProtocol() string {
+	if runtime.GOOS == "windows" {
+		return windowsObserverProtocol
+	}
+	return observerProtocol
+}
+
 func checkObserverProtocol(ctx context.Context, helper string) error {
-	expected := observerProtocol
 	deadline := 3 * time.Second
 	if runtime.GOOS == "windows" {
-		expected = windowsObserverProtocol
 		deadline = windowsObserverTimeout
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, deadline)
@@ -324,16 +329,32 @@ func checkObserverProtocol(ctx context.Context, helper string) error {
 		}
 		return fmt.Errorf("could not check makc-observe at %q; install the helper from the same package: %w", helper, err)
 	}
-	if strings.TrimSpace(out.buf.String()) != expected {
+	if strings.TrimSpace(out.buf.String()) != expectedProtocol() {
 		return fmt.Errorf("incompatible makc-observe at %q; install the helper from the same package", helper)
 	}
 	return nil
+}
+
+type installReport struct {
+	Version  string `json:"version"`
+	OS       string `json:"os"`
+	Arch     string `json:"binary_arch"`
+	Protocol string `json:"observer_protocol"`
 }
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "--version" {
 		fmt.Fprintln(os.Stdout, "makc-desktop-mcp", desktopVersion)
 		return nil
+	}
+	if len(args) == 1 && args[0] == "--check-install" {
+		// Check only the packaged pair, never a caller-selected helper or window.
+		if _, err := observerFor(ctx, ""); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(installReport{
+			Version: desktopVersion, OS: runtime.GOOS, Arch: runtime.GOARCH, Protocol: expectedProtocol(),
+		})
 	}
 	if isWindowSelector(args) {
 		return runWindowSelector(ctx, args[1:])
