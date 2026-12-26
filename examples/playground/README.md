@@ -416,6 +416,11 @@ The example scenario's selected fault accepts the first event of a click
 release. Fault step numbers in the interface are one-based; Go indices are
 zero-based. Simulations honor programmed pauses and can be stopped.
 
+The step timeline shows programmed offsets and pause lengths. Select a step
+to focus its editor. Run trace marks interrupted and skipped steps and
+reports elapsed time separately from the planned pauses. The browser,
+inspector and MCP tools use the [shared JSON v1 contract](../../scenario/).
+
 Scenario export is explicit and includes the scenario text in the local
 JSON file. The page doesn't send scenarios to a server. Playground releases
 are published separately from the makc Go module.

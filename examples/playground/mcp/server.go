@@ -14,6 +14,7 @@ import (
 
 	"github.com/aiwaki/makc"
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
+	"github.com/aiwaki/makc/scenario"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -78,14 +79,20 @@ type attempt struct {
 }
 
 type simulation struct {
-	Outcome      string    `json:"outcome"`
-	FailedStep   *int      `json:"failed_step,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	ReleaseError string    `json:"release_error,omitempty"`
-	Accepted     int       `json:"accepted"`
-	Released     int       `json:"released"`
-	Held         []string  `json:"held"`
-	Attempts     []attempt `json:"attempts"`
+	Outcome           string    `json:"outcome"`
+	FailedStep        *int      `json:"failed_step,omitempty"`
+	FailedEvent       *int      `json:"failed_event,omitempty"`
+	CompletedSteps    int       `json:"completed_steps"`
+	DeliveryUncertain bool      `json:"delivery_uncertain"`
+	RecoveryAttempts  int       `json:"recovery_attempts"`
+	ProgrammedPauseMS int64     `json:"programmed_pause_ms"`
+	ElapsedMS         int64     `json:"elapsed_ms"`
+	Error             string    `json:"error,omitempty"`
+	ReleaseError      string    `json:"release_error,omitempty"`
+	Accepted          int       `json:"accepted"`
+	Released          int       `json:"released"`
+	Held              []string  `json:"held"`
+	Attempts          []attempt `json:"attempts"`
 }
 
 func newServer(logger *slog.Logger) *mcp.Server {
@@ -101,28 +108,12 @@ func addTool[T any](s *mcp.Server, name, description string, paged, replay bool,
 	if replay {
 		stepLimit = engine.MaxSteps
 	}
-	fault := &jsonschema.Schema{Description: "Optional Playground fault metadata."}
-	if replay {
-		fields := schemaFor[engine.Fault]()
-		fields.Required = nil
-		fields.Properties["mode"].Enum = []any{"none", "partial", "cancel"}
-		fields.Properties["step"].Description = "Zero-based index of an input-producing step."
-		fields.Properties["accepted"].Description = "Logical events accepted from the affected batch before the fault."
-		fault.AnyOf = []*jsonschema.Schema{fields, {Type: "null"}}
-	} else {
-		fault.Description += " Ignored by this tool."
+	var contract jsonschema.Schema
+	if err := json.Unmarshal([]byte(scenario.Schema()), &contract); err != nil {
+		panic(fmt.Errorf("embedded scenario schema: %w", err))
 	}
-	step := schemaFor[engine.Step]()
-	step.Properties["kind"].Enum = []any{"move", "pause", "mouse", "key", "text", "scroll"}
-	step.Properties["action"].Description = "For mouse: click, down, up. For key: tap, down, up."
-	step.Properties["delayMs"].Description = "For pause: a duration from 0 to 5000 milliseconds."
-	step.Properties["axis"].Description = "For scroll: vertical or horizontal."
-	scenario := objectSchema(map[string]*jsonschema.Schema{
-		"version": {Type: "integer", Const: ptr[any](1)},
-		"steps":   {Type: "array", Items: step, MaxItems: &stepLimit},
-		"fault":   fault,
-	}, "version", "steps")
-	in := objectSchema(map[string]*jsonschema.Schema{"scenario": scenario}, "scenario")
+	contract.Properties["steps"].MaxItems = &stepLimit
+	in := objectSchema(map[string]*jsonschema.Schema{"scenario": &contract}, "scenario")
 	if paged {
 		in.Properties["step_offset"] = &jsonschema.Schema{Type: "integer", Minimum: ptr(0.0), Description: "Zero-based first step to include. Omit for a summary only."}
 	}
@@ -261,14 +252,7 @@ func simulate(ctx context.Context, args arguments, _ int) (simulation, string, e
 	if err != nil {
 		return simulation{}, "", err
 	}
-	var fault engine.Fault
-	if len(doc.Fault) != 0 {
-		dec := json.NewDecoder(bytes.NewReader(doc.Fault))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&fault); err != nil {
-			return simulation{}, "", fmt.Errorf("invalid simulation fault: %w", err)
-		}
-	}
+	fault := doc.SimulationFault()
 	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
 	trace, err := engine.Simulate(ctx, doc.Steps, fault)
@@ -292,6 +276,9 @@ func simulate(ctx context.Context, args arguments, _ int) (simulation, string, e
 func simulationOf(trace engine.Trace) simulation {
 	out := simulation{
 		Outcome: trace.Outcome, FailedStep: index(trace.FailedStep), Error: brief(trace.Error),
+		FailedEvent: index(trace.Report.FailedEvent), CompletedSteps: trace.Report.CompletedSteps,
+		DeliveryUncertain: trace.Report.DeliveryUncertain, RecoveryAttempts: trace.Report.RecoveryAttempts,
+		ProgrammedPauseMS: trace.Report.PlannedPause.Milliseconds(), ElapsedMS: trace.Report.Elapsed.Milliseconds(),
 		ReleaseError: brief(trace.ReleaseError), Accepted: trace.Accepted, Released: trace.Released,
 		Held: append([]string{}, trace.Held...), Attempts: make([]attempt, 0, len(trace.Attempts)),
 	}

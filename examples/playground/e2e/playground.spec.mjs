@@ -65,8 +65,15 @@ async function assertRecovery(page, outcome) {
 
 test("dry run and recovery after a partial send", async ({ page }) => {
   await assertPlan(page);
+  const timeline = page.getByRole("region", { name: "Step timeline" });
+  await expect(timeline.getByRole("button")).toHaveCount(6);
+  await timeline.getByRole("button", { name: "Step 03: Pause at 0 ms, planned" }).click();
+  await expect(page.getByRole("spinbutton", { name: "Milliseconds" })).toBeFocused();
   await page.getByRole("button", { name: "Run simulation" }).click();
   await assertRecovery(page, "Simulated send failed");
+  await expect(timeline.getByRole("button", { name: "Step 04: Mouse button at 180 ms, interrupted" })).toBeVisible();
+  await expect(timeline.locator('[data-state="skipped"]')).toHaveCount(2);
+  await expect(page.locator(".trace-banner")).toContainText("Step 04 · Event 02");
 });
 
 test("simulated cancellation after a press releases the button", async ({ page }) => {
@@ -93,6 +100,21 @@ async function exportScenario(page, file) {
   await (await download).saveAs(file);
   return JSON.parse(await readFile(file, "utf8"));
 }
+
+test("pause-only exports drop stale fault targets", async ({ page }, testInfo) => {
+  for (const index of [6, 5, 4, 2, 1]) {
+    await page.getByRole("button", { name: `Remove step ${index}`, exact: true }).click();
+  }
+  await expect(page.locator("#timeline-track button")).toHaveCount(1);
+  const file = testInfo.outputPath("pause-only.json");
+  const exported = await exportScenario(page, file);
+  expect(exported.fault).toEqual({ mode: "none" });
+  expect(exported.steps).toEqual([{ kind: "pause", delayMs: 180 }]);
+  expect(execFileSync(inspect, [file], { encoding: "utf8" })).toContain("0 input events");
+  await input(page).setInputFiles(file);
+  await page.getByRole("button", { name: "Run simulation" }).click();
+  await expect(page.getByText("Simulation completed")).toBeVisible();
+});
 
 test("download, import and inspect the same scenario", async ({ page }, testInfo) => {
   await page.locator("#steps li").nth(4).getByRole("spinbutton", { name: "X" }).fill("200");
@@ -132,6 +154,7 @@ test("broken or incompatible files do not change the editor", async ({ page }) =
   for (const [source, message] of [
     ['{"version":1,"steps":', "invalid scenario"],
     ['{"version":2,"steps":[]}', "expected a version 1 scenario"],
+    ['{"version":1,"steps":[],"steps":[]}', 'duplicate field "steps"'],
     ['{"version":1,"steps":[{"kind":"move","x":40,"y":50,"z":0}]}', 'unknown field "z"'],
   ]) {
     const native = spawnSync(inspect, ["-"], { encoding: "utf8", input: source });

@@ -72,9 +72,28 @@ func TestBinaryStdio(t *testing.T) {
 			t.Fatal(err)
 		}
 		schemas := make(map[string]*jsonschema.Resolved)
+		inputs := make(map[string]*jsonschema.Resolved)
 		var names []string
 		for _, tool := range catalog.Tools {
 			names = append(names, tool.Name)
+			var input jsonschema.Schema
+			readJSON(t, tool.InputSchema, &input)
+			inputs[tool.Name], err = input.Resolve(nil)
+			if err != nil {
+				t.Fatalf("%s input schema: %v", tool.Name, err)
+			}
+			for _, invalid := range []string{
+				`{"scenario":{"version":1,"steps":[],"fault":null}}`,
+				`{"scenario":{"version":1,"steps":[{"kind":"pause","delayMs":0,"x":1}]}}`,
+			} {
+				var value any
+				if err := json.Unmarshal([]byte(invalid), &value); err != nil {
+					t.Fatal(err)
+				}
+				if inputs[tool.Name].Validate(value) == nil {
+					t.Fatalf("%s advertised invalid input %s", tool.Name, invalid)
+				}
+			}
 			var schema jsonschema.Schema
 			readJSON(t, tool.OutputSchema, &schema)
 			resolved, err := schema.Resolve(nil)
@@ -89,6 +108,15 @@ func TestBinaryStdio(t *testing.T) {
 		}
 		call := func(t *testing.T, name, args string, wantError bool) any {
 			t.Helper()
+			if !wantError {
+				var value any
+				if err := json.Unmarshal([]byte(args), &value); err != nil {
+					t.Fatal(err)
+				}
+				if err := inputs[name].Validate(value); err != nil {
+					t.Fatalf("%s input schema: %v", name, err)
+				}
+			}
 			got, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
 			if err != nil {
 				t.Fatalf("tools/call %s: %v", name, err)
@@ -159,8 +187,9 @@ func TestBinaryStdio(t *testing.T) {
 				tool string
 				size int
 			}{{"makc_validate", engine.MaxAnalysisScenarioBytes}, {"makc_simulate", engine.MaxScenarioBytes}} {
-				left, right := `{"kind":"pause","delayMs":0,"text":"`, `"}`
-				padding := strings.Repeat("x", limit.size-len(scenarioOf(left+right)))
+				// Keep the padding inside a valid JSON string: the SDK compacts whitespace.
+				left, right := `{"kind":"key","action":"tap","key":"a`, `"}`
+				padding := strings.Repeat(" ", limit.size-len(scenarioOf(left+right)))
 				call(t, limit.tool, argsFor(scenarioOf(left+padding+right), ""), false)
 				call(t, limit.tool, argsFor(scenarioOf(left+padding+"x"+right), ""), true)
 			}
@@ -204,6 +233,7 @@ func TestBinaryStdio(t *testing.T) {
 				readJSON(t, call(t, "makc_simulate", argsFor(doc, ""), false), &got)
 				s := got.Data
 				if !got.OK || s.Outcome != tt.outcome || s.FailedStep == nil || *s.FailedStep != 1 ||
+					s.FailedEvent == nil || *s.FailedEvent != 1 || s.CompletedSteps != 1 || s.RecoveryAttempts != 2 || s.DeliveryUncertain ||
 					s.Accepted != 2 || s.Released != 2 || len(s.Held) != 0 || s.ReleaseError != "" || s.Error == "" {
 					t.Fatalf("simulation %s: %+v", tt.mode, s)
 				}

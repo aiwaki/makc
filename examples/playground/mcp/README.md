@@ -79,6 +79,12 @@ All tools take the JSON v1 export as a `scenario` **object**, not a path or a JS
 
 Use `partial` for a short write or `cancel` to simulate cancellation at an input-producing step, after accepting `accepted` logical events from its batch. Both return `ok: true`, with a simulation outcome of `failed` or `canceled`. A failed recovery is reported separately as `release_error`. The simulator attempts to release confirmed presses with a matching release in the plan; deliberately unpaired holds can remain in `held`. Client cancellation cancels the request itself.
 
+All tools advertise the [shared JSON v1 schema](../../../scenario/v1.schema.json).
+Simulation includes `completed_steps`, the optional zero-based `failed_event`,
+`programmed_pause_ms`, `elapsed_ms`, `recovery_attempts` and
+`delivery_uncertain`. The latter describes the test backend only. A
+successful dry run or simulation does not establish system delivery.
+
 ## Limits
 
 | Operation | Scenario JSON | Steps | Total programmed pauses |
