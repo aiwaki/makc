@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [Unreleased]
+
+- Added `ListenOptions.ScrubInjectedFlags` to clear Win32 `LLMHF_INJECTED`,
+  `LLMHF_LOWER_IL_INJECTED`, `LLKHF_INJECTED`, and
+  `LLKHF_LOWER_IL_INJECTED` bits from low-level hook payloads before they are
+  passed to the next hook. The original flags remain visible on the emitted
+  `InputEvent`.
+
 ## [1.0.0] - 2026-12-26
 
 - Published the [1.x compatibility policy](docs/compatibility.md) for
