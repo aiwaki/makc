@@ -685,7 +685,8 @@ func perform(_ target: ObservationTarget, request: ActionRequest, action: Elemen
               snapshot.containsActionTarget(current.element) else {
             return ActionReceipt(outcome: "unverified")
         }
-        return ActionReceipt(outcome: abs(current.position - position) <= 0.01 ? "verified" : "unverified",
+        let tolerance = 0.01 + Double.ulpOfOne
+        return ActionReceipt(outcome: abs(current.position - position) <= tolerance ? "verified" : "unverified",
                              position: current.position)
     }
 }

@@ -575,8 +575,10 @@ internal static class Observe
         {
             position = null;
         }
+        // Match the server's one percentage point plus one ULP at 1.
+        const double tolerance = 0.01 + 2.2204460492503131e-16;
         return new {
-            outcome = position.HasValue && Math.Abs(position.Value - request.position.Value) <= 0.01 ? "verified" : "unverified",
+            outcome = position.HasValue && Math.Abs(position.Value - request.position.Value) <= tolerance ? "verified" : "unverified",
             position = position
         };
     }

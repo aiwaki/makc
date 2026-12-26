@@ -78,6 +78,9 @@ func TestSetTextScopeAndArguments(t *testing.T) {
 		if err != nil || !r.IsError || len(r.Content) != 1 || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, tt.want) {
 			t.Fatalf("expected rejection %q before helper launch, got %+v (%v)", tt.want, r, err)
 		}
+		if tt.want == "Unicode" && r.Content[0].(*mcp.TextContent).Text != "set_text arguments must contain valid Unicode JSON" {
+			t.Fatal("expected a sanitized Unicode error")
+		}
 	}
 }
 

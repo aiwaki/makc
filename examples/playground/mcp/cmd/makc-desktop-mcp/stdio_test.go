@@ -167,6 +167,9 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 		}
 		r := call("makc_set_text", args)
 		reject(r, tt.want)
+		if tt.want == "Unicode" && r.Content[0].(*mcp.TextContent).Text != "set_text arguments must contain valid Unicode JSON" {
+			t.Fatal("expected a sanitized Unicode error over stdio")
+		}
 		data, err := json.Marshal(r)
 		if err != nil || bytes.Contains(data, []byte(marker)) || bytes.Contains(data, []byte("8276304")) {
 			t.Fatal("invalid text error or reflected argument in stdio response")
@@ -296,6 +299,11 @@ func TestPackagedDesktopStartup(t *testing.T) {
 	if out, err := version.Output(); err != nil || strings.TrimSpace(string(out)) != "makc-desktop-mcp "+desktopVersion {
 		t.Fatalf("packaged version: %q (%v)", out, err)
 	}
+	checkPackagedActionPermissions(t, binary, args)
+}
+
+func startPackagedDesktop(t *testing.T, ctx context.Context, binary string, args []string, wantVersion string) *mcp.ClientSession {
+	t.Helper()
 	// No --helper or actual window: startup must find and check the bundled
 	// native binary without attempting an observation or requesting permission.
 	cmd := observerCommand(ctx, binary, args...)
@@ -307,20 +315,17 @@ func TestPackagedDesktopStartup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("startup with the sibling native helper: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if err := session.Close(); err != nil {
 			t.Error(err)
 		}
 		if stderr.Len() != 0 {
 			t.Errorf("unexpected package startup stderr: %s", &stderr)
 		}
-	}()
+	})
 	init := session.InitializeResult()
-	if init.ServerInfo.Name != "makc-desktop-mcp" || init.ServerInfo.Version != desktopVersion || init.ProtocolVersion == "" {
+	if init.ServerInfo.Name != "makc-desktop-mcp" || init.ServerInfo.Version != wantVersion || init.ProtocolVersion == "" {
 		t.Fatalf("unexpected packaged initialize: %+v", init)
 	}
-	list, err := session.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 1 || list.Tools[0].Name != "makc_observe" {
-		t.Fatalf("unexpected default packaged tools: %+v (%v)", list, err)
-	}
+	return session
 }

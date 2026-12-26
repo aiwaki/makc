@@ -166,6 +166,16 @@ func TestWindowsReleaseSmoke(t *testing.T) {
 	if err := checkObserverProtocol(t.Context(), filepath.Join(dir, "makc-observe-windows.exe")); err != nil {
 		t.Fatal(err)
 	}
+	report.Stage = "MCP startup"
+	selection := filepath.Join(dir, "selection.json")
+	if err := saveWindowSelection(selection, windowSelection{123, "Package startup fixture", 456, 789}); err != nil {
+		t.Fatal(err)
+	}
+	if !t.Run("initialize", func(t *testing.T) {
+		startPackagedDesktop(t, ctx, filepath.Join(dir, "makc-desktop-mcp.exe"), []string{"--window-file", selection}, report.Version)
+	}) {
+		t.Fatal("the packaged server and helper failed MCP initialization")
+	}
 	report.Stage = "fixture startup"
 	probe, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()

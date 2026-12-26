@@ -65,6 +65,9 @@ func TestScrollReceiptMatchesRequest(t *testing.T) {
 		{"too far", 0.7, `{"outcome":"verified","position":0.7101}`, false},
 		{"within tolerance", 0.8, `{"outcome":"verified","position":0.795}`, true},
 		{"boundary", 0, `{"outcome":"verified","position":0.01}`, true},
+		{"rounded upper boundary", 0.7, `{"outcome":"verified","position":0.71}`, true},
+		{"rounded lower boundary", 1, `{"outcome":"verified","position":0.99}`, true},
+		{"above rounding margin", 0.7, `{"outcome":"verified","position":0.71000000000001}`, false},
 		{"unverified", 0.8, `{"outcome":"unverified","position":0.2}`, true},
 		{"unknown", 0.8, `{"outcome":"unknown"}`, true},
 	} {
