@@ -39,6 +39,9 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: HID session security regression tests
+        run: go test -mod=readonly -count=1 -v -run '^TestSecurity' ./internal/hidbridge
+
       - name: Portal cancellation on an isolated D-Bus session
         run: dbus-run-session -- env MAKC_TEST_PORTAL_BUS=1 go test -run '^TestPortalCanceledReplyDBusIntegration$' -count=1 -v .
 
