@@ -164,17 +164,19 @@ space.
 | Platform | Default | Alternatives |
 | --- | --- | --- |
 | Windows | `MouseInjectionAuto` → `InjectMouseInput` if available, else `SendInput` | `WithMouseSendInput()`, `WithMouseInjectMouseInput()` |
-| macOS | CoreGraphics `CGEvent` | (only one) |
+| macOS | CoreGraphics `CGEvent` | No other platform backend |
 | Linux | `/dev/uinput` | `WithMouseXDGPortal()` for Wayland |
+| External HID (all three) | Never selected by Auto | `OpenHID(port)` for both devices |
 
-Symmetric Options exist for keyboard.
+The platform backends have corresponding keyboard options.
 
-| Operation | Windows | macOS | Linux uinput | Linux portal |
-| --- | --- | --- | --- | --- |
-| Relative move and buttons | Yes | Yes | Yes | Pointer grant |
-| Absolute move | Yes | Yes | X11 display | Selected monitor |
-| Unicode text | Yes | Yes | Unavailable | Unavailable |
-| Listen | Hooks / Raw Input | CGEventTap | evdev | evdev with device access |
+| Operation | Windows | macOS | Linux uinput | Linux portal | HID companion |
+| --- | --- | --- | --- | --- | --- |
+| Relative move and buttons | Yes | Yes | Yes | Pointer grant | Yes |
+| Absolute move | Yes | Yes | X11 display | Selected monitor | No |
+| Key input | Yes | Yes | Yes | Keyboard grant | Mapped keys |
+| Unicode text | Yes | Yes | Unavailable | Unavailable | No |
+| Listen | Hooks / Raw Input | CGEventTap | evdev | evdev with device access | No |
 
 `client.Capabilities(ctx)` reports what the current client is configured to
 support. Desktop permissions, device access, and the active session can
@@ -192,6 +194,38 @@ makc.WithMouseMotion(makc.MouseMotionVirtualDesk)
 // Tag injected events so listeners can identify your own input.
 makc.WithInputTag(0xCAFE)
 ```
+
+### External USB HID companion (experimental)
+
+For an authorized test rig, accessible workstation or KVM, use a board
+that implements the [firmware contract](docs/hid-firmware.md). The
+[makc-hid-firmware](https://github.com/aiwaki/makc-hid-firmware) repository
+contains the Raspberry Pi Pico (RP2040) reference implementation, wiring
+and build instructions. Hold the board's local enable switch and open
+its serial port, not a keyboard or mouse device node.
+
+```go
+func move(ctx context.Context, port string) error {
+    c, err := makc.OpenHIDContext(ctx, port) // e.g. COM10 or /dev/ttyACM0
+    if err != nil {
+        return err
+    }
+    err = c.Mouse.MoveBy(ctx, 1, 0)
+    return errors.Join(err, c.Close())
+}
+```
+
+The client owns both devices. The `hid` backend values are diagnostic only;
+passing either to `Open` returns `ErrUnsupported`. No OS fallback is attempted.
+Use relative counts, five buttons, whole wheel detents and mapped virtual
+keys. Each axis and detent count must fit a signed 16-bit integer
+(`ErrHIDRange`). There are no screen, cursor, speed or input-state queries.
+
+An ACK confirms a USB transfer, not what the focused application did.
+Always close the client. If a reply is lost, the input may already have
+executed. On `ErrHIDDisconnected`, check the target, re-arm the board and
+open a new client. Never replay the failed event automatically. Physical
+hardware qualification is pending.
 
 ---
 
@@ -292,6 +326,7 @@ unsupported. Programmed pauses still apply during execution.
 Common entry points:
 
 - `makc.Open(opts...)` / `makc.OpenContext(ctx, opts...)` → `*Client`
+- `makc.OpenHID(port)` / `makc.OpenHIDContext(ctx, port)` for a dedicated companion
 - `Client.Mouse.{Move, MoveTo, MoveBy, Click, DoubleClick, Wheel, HWheel, Drag, Position, State, SystemSpeed, Inject}`
 - `Client.Keyboard.{Tap, TapWithHold, Combo, TypeText, ScanTap, State, Inject}`
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`

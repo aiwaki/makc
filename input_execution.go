@@ -45,9 +45,46 @@ func (c *Client) withInput(ctx context.Context, run func(context.Context) error)
 	return run(ctx)
 }
 
+func (c *Client) pauseInput(ctx context.Context, duration time.Duration) error {
+	var lost <-chan struct{}
+	if b, ok := c.backend.(*hidBackend); ok {
+		lost = b.link.Done()
+	}
+	return sleepUntil(ctx, duration, lost)
+}
+
+// Raw Inject has no sequence cleanup. On HID, a cancellation that skips a
+// requested release must stop lease renewal, even across a pause. Unpaired
+// presses and cancellations after the last release stay caller-managed.
+func sendRawBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,
+	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error,
+	control func(T) (inputControl, State, bool)) error {
+	b, hid := c.backend.(*hidBackend)
+	if !hid {
+		return sendBatches(ctx, c, events, validate, pause, inject, nil)
+	}
+	confirmedUps := 0
+	err := sendBatches(ctx, c, events, validate, pause, inject, func(event T) {
+		if _, state, ok := control(event); ok && state == Up {
+			confirmedUps++
+		}
+	})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		for _, event := range events {
+			if _, state, ok := control(event); ok && state == Up {
+				if confirmedUps == 0 {
+					return b.recoveryResult(Up, err)
+				}
+				confirmedUps--
+			}
+		}
+	}
+	return err
+}
+
 // sendBatches passes consecutive events directly to the backend and reports
 // their confirmed prefix before handling pauses or propagating errors.
-func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
+func sendBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,
 	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error, confirm func(T)) error {
 	send := func(batch []T) error {
 		if err := ctx.Err(); err != nil || len(batch) == 0 {
@@ -84,7 +121,7 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 			if err := send(events[start:i]); err != nil {
 				return err
 			}
-			if err := sleepContext(ctx, duration); err != nil {
+			if err := c.pauseInput(ctx, duration); err != nil {
 				return err
 			}
 			start = i + 1
@@ -125,9 +162,17 @@ func keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
 }
 
 type inputHolds struct {
-	up    map[inputControl]int
-	held  map[inputControl]int
-	order []inputControl
+	physicalKey func(Key) Key
+	up          map[inputControl]int
+	held        map[inputControl]int
+	order       []inputControl
+}
+
+func (h *inputHolds) keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
+	if h.physicalKey != nil && event.Kind == KeyboardEventKey {
+		event.Key = h.physicalKey(event.Key)
+	}
+	return keyboardControl(event)
 }
 
 func (h *inputHolds) expect(control inputControl, state State, ok bool) {

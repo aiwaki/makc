@@ -6,13 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
-## [0.4.0] - Unreleased
+## Unreleased (Playground branch only)
 
 - Added `ListenOptions.ScrubInjectedFlags` to clear Win32 `LLMHF_INJECTED`,
   `LLMHF_LOWER_IL_INJECTED`, `LLKHF_INJECTED`, and
   `LLKHF_LOWER_IL_INJECTED` bits from low-level hook payloads before they are
   passed to the next hook. The original flags remain visible on the emitted
   `InputEvent`.
+
+## [0.5.0] - 2026-12-26
+
+- Added experimental `OpenHID` and `OpenHIDContext` for explicitly enabled
+  serial/USB CDC companions on Windows, macOS and Linux. Auto selection and
+  existing platform clients are unchanged.
+- Added `MouseInjectionHID` and `KeyboardInjectionHID` diagnostics, mapped
+  key input, five mouse buttons, signed relative moves and whole wheel
+  detents. Unsupported mappings and range errors fail before the batch.
+- Added acknowledged commands, bounded exchanges and a lease that requires
+  autonomous release on the board. An ambiguous transfer ends the session
+  without retrying input. See the [firmware contract](docs/hid-firmware.md).
+
+**HID verification:** The HID backend is experimental. The Go client and
+reference firmware were tested together over a pseudoterminal, not on
+physical hardware.
+
+**Wayland verification:** This release was not tested end to end in a live
+Wayland desktop session.
+
+## [0.4.0] - 2026-12-03
+
 - Added offline `InputSequence.Validate()` and `DryRun()` with step counts,
   programmed pauses, backend requirements, and warnings about unpaired input.
 - `Run` checks every step before sending any input. Validation errors include
@@ -25,6 +47,9 @@ for tagged releases.
 - Added `NewTestClient` for headless tests of partial sends, cancellation, and
   release behavior. It records attempted batches and tracks confirmed input
   state in memory without sending real input.
+
+**Wayland verification:** This release has not been tested end to end in a live
+Wayland desktop session.
 
 ## [0.3.1] - 2026-12-03
 
