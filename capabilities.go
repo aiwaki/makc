@@ -28,8 +28,12 @@ func (c *Client) Capabilities(ctx context.Context) (Capabilities, error) {
 		return Capabilities{}, err
 	}
 	defer release()
+	return c.inputCapabilities(), nil
+}
+
+func (c *Client) inputCapabilities() Capabilities {
 	caps := c.backend.capabilities()
 	caps.MouseBackend = c.backend.MouseInjection()
 	caps.KeyboardBackend = c.backend.KeyboardInjection()
-	return caps, nil
+	return caps
 }

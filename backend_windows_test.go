@@ -67,8 +67,12 @@ func TestRawMouseAbsoluteAndRelativeCoordinates(t *testing.T) {
 func TestConfirmedKeyboardEventsWithUnicode(t *testing.T) {
 	events := []KeyboardEvent{KeyDownEvent(KeyA), TextEvent("A🙂"), KeyUpEvent(KeyA)}
 	for _, tt := range []struct{ sent, want int }{{0, 0}, {1, 1}, {6, 1}, {7, 2}, {8, 3}} {
-		if got := confirmedKeyboardEvents(events, tt.sent); got != tt.want {
+		got, partial := keyboardProgress(events, tt.sent)
+		if got != tt.want {
 			t.Errorf("confirmed %d native events as %d, want %d", tt.sent, got, tt.want)
+		}
+		if partial != (tt.sent == 6) {
+			t.Errorf("incorrect partial Unicode flag for %d native events", tt.sent)
 		}
 	}
 }

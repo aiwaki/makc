@@ -65,16 +65,35 @@ func (r *TestRecorder) Batches() []TestBatchResult {
 // Confirmed events update an in-memory cursor and the state of named keys
 // and buttons. Display information and device listening are unsupported.
 func NewTestClient(send TestSendFunc) (*Client, *TestRecorder) {
+	return NewTestClientWithOptions(WithTestSend(send))
+}
+
+// TestOption configures only a headless client.
+type TestOption func(*testInputBackend)
+
+// WithTestSend sets the batch callback used by a test client.
+func WithTestSend(send TestSendFunc) TestOption {
+	return func(b *testInputBackend) { b.send = send }
+}
+
+// NewTestClientWithOptions is like NewTestClient. By default all batches
+// succeed and pauses use real time.
+func NewTestClientWithOptions(opts ...TestOption) (*Client, *TestRecorder) {
 	b := &testInputBackend{
-		send:    send,
 		buttons: make(map[MouseButton]State),
 		keys:    make(map[Key]State),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(b)
+		}
 	}
 	return newClient(b), &TestRecorder{backend: b}
 }
 
 type testInputBackend struct {
-	send TestSendFunc
+	send  TestSendFunc
+	clock *virtualClock
 
 	mu      sync.Mutex
 	batches []TestBatchResult
