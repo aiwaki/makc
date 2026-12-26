@@ -22,7 +22,7 @@ func TestInspectBuildsPlanWithoutWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if inspection.Plan.EventCount != 3 || inspection.Plan.PauseDuration != 5*time.Second ||
-		!reflect.DeepEqual(inspection.Batches, []BatchLocation{{0, 1}, {1, 1}, {3, 1}}) {
+		!reflect.DeepEqual(inspection.Batches, []BatchLocation{{Step: 0, Count: 1}, {Step: 1, Count: 1}, {Step: 3, Count: 1}}) {
 		t.Fatalf("unexpected plan: %+v", inspection)
 	}
 	if last := inspection.Path[len(inspection.Path)-1]; last != (PathPoint{X: 130, Y: 50, Step: 1}) {
