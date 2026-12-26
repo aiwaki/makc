@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [1.0.0] - 2026-12-26
+
+- Published the [1.x compatibility policy](docs/compatibility.md) for
+  the Go packages and [JSON v1 scenarios](scenario/README.md). The module
+  path, Go 1.23 minimum and no-cgo build are unchanged.
+- Added external-package contract tests for partial writes and failed
+  recovery, cancellation and reuse, and recorded pointer gestures through
+  JSON, dry run and virtual simulation. No migration from 0.9.0 is required.
+
+**Verification limits:** HID remains experimental and untested on physical
+hardware. Live Wayland and physical multi-monitor setups have not been tested.
+Windows observers can miss fast moves. A plan is not proof of delivery.
+
 ## [0.9.0] - 2026-12-26
 
 - Added `Mouse.Displays` for macOS and Windows monitor geometry, the
