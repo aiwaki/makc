@@ -1,11 +1,11 @@
 package makc
 
-// Point is a screen coordinate in pixels.
+// Point is a coordinate or extent in the units of the operation.
 type Point struct {
-	// X is the horizontal coordinate in pixels.
+	// X is the horizontal component.
 	X int
 
-	// Y is the vertical coordinate in pixels.
+	// Y is the vertical component.
 	Y int
 }
 

@@ -409,6 +409,29 @@ func TestLinuxHotkeyDoesNotStartOnAutorepeat(t *testing.T) {
 	}
 }
 
+func TestDisplaysUseSelectedPortalOnly(t *testing.T) {
+	b := &linuxBackend{
+		portal:         &portalInjector{hasPointer: true},
+		x11:            &linuxX11Display{}, // must not fall through to X11
+		mouseInjection: MouseInjectionXDGPortal,
+	}
+	c := managedTestClient(b)
+	ctx := context.Background()
+	if _, err := c.Mouse.Displays(ctx); !errors.Is(err, ErrUnsupported) {
+		t.Fatal(err)
+	}
+	b.portal.monitor = &portalMonitor{id: 7}
+	if _, err := c.Mouse.Displays(ctx); !errors.Is(err, ErrUnsupported) {
+		t.Fatal(err)
+	}
+	size := Point{1440, 900}
+	b.portal.monitor.size = size
+	list, err := c.Mouse.Displays(ctx)
+	if err != nil || len(list) != 1 || list[0] != (Display{Size: size, Primary: true}) {
+		t.Fatalf("displays = %v, %v", list, err)
+	}
+}
+
 func TestEvdevResynchronizesAfterOverrun(t *testing.T) {
 	device := &linuxEvdevDevice{fd: 42, relX: 3}
 	stats := newListenerStats()

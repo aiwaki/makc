@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.9.0] - 2026-12-26
+
+- Added `Mouse.Displays` for macOS and Windows monitor geometry, the
+  X11 root screen and the selected portal surface. `ScreenSize` is unchanged.
+- Added `Display.Contains` and `Display.PointFromImage` for explicit
+  monitor-local image scaling, negative origins and bounds checks.
+  No screenshots, DPI setting changes or input are required.
+- Added display boundary, snapshot, portal and opt-in native tests.
+
+**Verification limits:** HID remains experimental and untested on physical
+hardware. Live Wayland and physical multi-monitor setups have not been tested.
+
 ## [0.8.0] - 2026-12-26
 
 - Added `Client.RegisterHotkey` for non-exclusive global shortcuts and
