@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.6.0] - 2026-12-26
+
+- Added offline `InputSequence.Preflight` and open-client `Client.Preflight`.
+  `RunChecked` rejects known backend incompatibilities before the first send.
+- Added `RunWithReport` with zero-based failure locations, logical event
+  counts, timing, uncertain delivery, recovery and possible remaining holds.
+  Reports exclude text payloads. The original error chain remains available.
+- Added a bounded `Sequence` builder with reusable steps, paired holds,
+  repeats and local names. Added virtual time, one-shot cancellation and
+  timeouts to the headless test client. Existing waits stay real by default.
+- Fixed paired cleanup for generic and left modifier aliases on macOS and
+  Linux. Added HID reply fuzzing and sequence allocation benchmarks.
+
+**Verification limits:** HID remains experimental and has not been tested
+on physical hardware. Live Wayland has not been tested end to end.
+
 ## [0.5.0] - 2026-12-26
 
 - Added experimental `OpenHID` and `OpenHIDContext` for explicitly enabled

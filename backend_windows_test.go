@@ -3,9 +3,22 @@
 package makc
 
 import (
+	"errors"
 	"math"
 	"testing"
 )
+
+func TestWindowsTranslationFailureBeforeSend(t *testing.T) {
+	b := new(winBackend)
+	events := []MouseEvent{MouseMoveEvent(Rel(1, 2)), {Kind: 255}}
+	_, keyboardErr := keyboardEventInputs([]KeyboardEvent{KeyDownEvent(KeyA), KeyUpEvent(KeyUnknown)}, 0)
+	for _, err := range []error{keyboardErr, b.injectMouseEvents(events), b.sendInputMouseEvents(events)} {
+		var failure *batchError
+		if !errors.As(err, &failure) || failure.confirmed != 0 || failure.rejectedAt != 1 || failure.uncertain {
+			t.Fatalf("unexpected translation result: %+v", err)
+		}
+	}
+}
 
 func TestAbsoluteMouseCoordinateBounds(t *testing.T) {
 	for _, tt := range []struct {
@@ -67,8 +80,12 @@ func TestRawMouseAbsoluteAndRelativeCoordinates(t *testing.T) {
 func TestConfirmedKeyboardEventsWithUnicode(t *testing.T) {
 	events := []KeyboardEvent{KeyDownEvent(KeyA), TextEvent("A🙂"), KeyUpEvent(KeyA)}
 	for _, tt := range []struct{ sent, want int }{{0, 0}, {1, 1}, {6, 1}, {7, 2}, {8, 3}} {
-		if got := confirmedKeyboardEvents(events, tt.sent); got != tt.want {
+		got, partial := keyboardProgress(events, tt.sent)
+		if got != tt.want {
 			t.Errorf("confirmed %d native events as %d, want %d", tt.sent, got, tt.want)
+		}
+		if partial != (tt.sent == 6) {
+			t.Errorf("incorrect partial Unicode flag for %d native events", tt.sent)
 		}
 	}
 }

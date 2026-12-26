@@ -134,7 +134,7 @@ func sendHIDBatch[T any](ctx context.Context, link hidLink, events []T, encode f
 		}
 		item, err := encode(event)
 		if err != nil {
-			return err
+			return &batchError{rejectedAt: i, err: err}
 		}
 		batch[i] = item
 	}
@@ -144,7 +144,7 @@ func sendHIDBatch[T any](ctx context.Context, link hidLink, events []T, encode f
 		}
 		uncertain, err := link.Send(ctx, event.command)
 		if err != nil {
-			return &batchError{confirmed: i, possibleDown: uncertain && event.down, err: hidError(err)}
+			return &batchError{confirmed: i, uncertain: uncertain, possibleDown: uncertain && event.down, err: hidError(err)}
 		}
 	}
 	return nil
@@ -152,39 +152,59 @@ func sendHIDBatch[T any](ctx context.Context, link hidLink, events []T, encode f
 
 func hidInt16(n int) bool { return n >= math.MinInt16 && n <= math.MaxInt16 }
 
-func hidMouse(e MouseEvent) (hidEvent, error) {
+func validateHIDMouse(e MouseEvent) error {
 	switch e.Kind {
 	case MouseEventMove:
 		if !e.Move.Relative {
-			return hidEvent{}, unsupported("HID requires relative movement")
+			return unsupported("HID requires relative movement")
 		}
 		if !hidInt16(e.Move.X) || !hidInt16(e.Move.Y) {
-			return hidEvent{}, fmt.Errorf("%w: relative axes must fit int16", ErrHIDRange)
+			return fmt.Errorf("%w: relative axes must fit int16", ErrHIDRange)
 		}
-		return hidEvent{command: hidbridge.Move(int16(e.Move.X), int16(e.Move.Y))}, nil
 	case MouseEventButton:
 		if e.Button < ButtonLeft || e.Button > ButtonX2 || !e.State.valid() {
-			return hidEvent{}, unsupported("invalid HID button or state")
+			return unsupported("invalid HID button or state")
 		}
-		mask := byte(1 << (e.Button - ButtonLeft))
-		return hidEvent{command: hidbridge.Button(mask, e.State == Down), down: e.State == Down}, nil
 	case MouseEventWheel, MouseEventHWheel:
 		if e.Delta%WheelDelta != 0 || !hidInt16(e.Delta/WheelDelta) {
-			return hidEvent{}, fmt.Errorf("%w: HID requires whole int16 wheel detents", ErrHIDRange)
+			return fmt.Errorf("%w: HID requires whole int16 wheel detents", ErrHIDRange)
 		}
-		return hidEvent{command: hidbridge.Wheel(e.Kind == MouseEventHWheel, int16(e.Delta/WheelDelta))}, nil
 	default:
-		return hidEvent{}, unsupported("unknown HID mouse event")
+		return unsupported("unknown HID mouse event")
+	}
+	return nil
+}
+
+func hidMouse(e MouseEvent) (hidEvent, error) {
+	if err := validateHIDMouse(e); err != nil {
+		return hidEvent{}, err
+	}
+	switch e.Kind {
+	case MouseEventMove:
+		return hidEvent{command: hidbridge.Move(int16(e.Move.X), int16(e.Move.Y))}, nil
+	case MouseEventButton:
+		mask := byte(1 << (e.Button - ButtonLeft))
+		return hidEvent{command: hidbridge.Button(mask, e.State == Down), down: e.State == Down}, nil
+	default:
+		return hidEvent{command: hidbridge.Wheel(e.Kind == MouseEventHWheel, int16(e.Delta/WheelDelta))}, nil
 	}
 }
 
-func hidKeyboard(e KeyboardEvent) (hidEvent, error) {
+func hidKeyUsage(e KeyboardEvent) (byte, error) {
 	if e.Kind != KeyboardEventKey || !e.State.valid() {
-		return hidEvent{}, unsupported("HID requires a virtual key and state")
+		return 0, unsupported("HID requires a virtual key and state")
 	}
 	usage := hidUsage(e.Key)
 	if usage == 0 {
-		return hidEvent{}, unsupported(fmt.Sprintf("no HID usage for VK %#x", uint16(e.Key)))
+		return 0, unsupported(fmt.Sprintf("no HID usage for VK %#x", uint16(e.Key)))
+	}
+	return usage, nil
+}
+
+func hidKeyboard(e KeyboardEvent) (hidEvent, error) {
+	usage, err := hidKeyUsage(e)
+	if err != nil {
+		return hidEvent{}, err
 	}
 	return hidEvent{command: hidbridge.Key(usage, e.State == Down), down: e.State == Down}, nil
 }

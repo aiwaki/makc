@@ -290,6 +290,38 @@ profile := makc.BalancedInputProfile(42) // seed
 client.Keyboard.TypeTextWithProfile(ctx, "hello", profile.Typing)
 ```
 
+### Checking a target before sending anything
+
+```go
+builder := makc.Sequence().
+    MoveBy(24, 8).
+    Click(makc.ButtonLeft).
+    Wait(200 * time.Millisecond).
+    Type("Hello").Name("message")
+seq := builder.Build()
+check, err := seq.Preflight(makc.TargetHID)
+for _, issue := range check.Issues {
+    fmt.Println(builder.StepName(issue.StepIndex), issue)
+}
+// err wraps ErrUnsupported: the companion cannot type Unicode text.
+// No backend was opened. Neither the move nor the click was sent.
+```
+
+Use `TargetWindows`, `TargetMacOS`, `TargetLinuxUInput`, `TargetLinuxX11`
+(uinput with X11 absolute moves), `TargetLinuxPortal`, `TargetLinuxPortalMonitor`,
+`TargetHID` or `TargetTest` on any host. With an open client,
+`client.Preflight(ctx, seq)` checks the configured devices instead.
+`client.RunChecked(ctx, seq)` refuses the entire sequence on a known
+incompatibility. It **sends real input** on a real client if the check passes.
+Neither check guarantees permissions, focus, delivery or atomic execution.
+
+Use `Include(seq)` or `Repeat(n, seq)` to reuse steps, and `Hold(key, seq)`
+or `HoldButton(button, seq)` for paired presses and releases. Keep the
+builder to look up step labels locally. For dynamic input, `BuildChecked()`
+returns a validation error or `ErrSequenceLimit`. The expanded builder is
+limited to 65,536 steps, 262,144 events and 16 MiB of text. On overflow
+`Build()` returns an invalid sequence, never a partial one.
+
 ### Testing without a desktop
 
 Use `NewTestClient` instead of `Open` in tests. It uses the same execution,
@@ -314,7 +346,31 @@ fmt.Println(recorder.Batches()[1].Batch.Keyboard[0].State) // up
 The recorder includes each attempted batch, its confirmed event count, and any
 error. `Keyboard.Down` and `Mouse.Down` report in-memory state, so a failed
 release leaves the control held. Device listening and display information are
-unsupported. Programmed pauses still apply during execution.
+unsupported. Programmed pauses still apply unless you choose virtual time:
+
+```go
+client, recorder := makc.NewTestClientWithOptions(makc.WithVirtualTime())
+defer client.Close()
+body := makc.Sequence().MoveBy(10, 0).Wait(time.Hour).Build()
+seq := makc.Sequence().HoldButton(makc.ButtonLeft, body).Build()
+recorder.CancelAfter(50 * time.Millisecond)
+report, err := client.RunWithReport(ctx, seq)
+// errors.Is(err, context.Canceled) == true
+// report.VirtualElapsed == 50*time.Millisecond; report.RecoveryReleases == 1
+```
+
+`CancelAfter` and `TimeoutAfter` apply once to the next input operation.
+Callbacks and real context deadlines still use wall time. Use
+`makc.WithTestSend(send)` to combine virtual time with partial sends.
+
+`RunWithReport` executes like `Run`, not `RunChecked`. It counts completed
+steps and confirmed logical events, separates recovery attempts from
+confirmed releases, and reports wall time and programmed pauses. A failure
+index of -1 means no specific step or event could be identified. Event
+indices include inline pauses. `DeliveryUncertain` flags ambiguous results;
+`RemainingHolds` describes possible holds from this run, not measured OS
+state. The report excludes text payloads. The **test recorder** retains
+the supplied events, including text, so use synthetic data.
 
 ---
 
@@ -329,6 +385,7 @@ Common entry points:
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`
 - `Client.Run(ctx, sequence)` / `Client.RunSteps(ctx, steps...)`
 - `InputSequence.Validate()` / `InputSequence.DryRun()` for offline checks
+- `makc.Sequence()`, `InputSequence.Preflight(target)`, `Client.RunChecked` and `Client.RunWithReport`
 - `makc.NewTestClient(send)` for headless execution tests and batch recording
 - `Client.Capabilities(ctx)` / `Client.RuntimeInfo(ctx)` for diagnostics
 

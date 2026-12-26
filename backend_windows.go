@@ -271,24 +271,24 @@ func (b *winBackend) InjectKeyboard(ctx context.Context, events []KeyboardEvent)
 
 func keyboardEventInputs(events []KeyboardEvent, extraInfo uintptr) ([]keyboardInput, error) {
 	inputs := make([]keyboardInput, 0, len(events))
-	for _, event := range events {
+	for i, event := range events {
 		switch event.Kind {
 		case KeyboardEventKey:
 			in, err := keyboardKeyInput(event.Key, event.State)
 			if err != nil {
-				return nil, err
+				return nil, &batchError{rejectedAt: i, err: err}
 			}
 			inputs = append(inputs, in)
 		case KeyboardEventScanCode:
 			in, err := keyboardScanCodeInput(event.ScanCode, event.State, event.Extended)
 			if err != nil {
-				return nil, err
+				return nil, &batchError{rejectedAt: i, err: err}
 			}
 			inputs = append(inputs, in)
 		case KeyboardEventText:
 			inputs = append(inputs, keyboardTextInputs(event.Text)...)
 		default:
-			return nil, unsupported("unknown keyboard event")
+			return nil, &batchError{rejectedAt: i, err: unsupported("unknown keyboard event")}
 		}
 	}
 	for i := range inputs {
@@ -362,7 +362,10 @@ func (b *winBackend) injectKeyboardEvents(events []KeyboardEvent) error {
 	if len(inputs) == 0 {
 		return nil
 	}
-	return b.api.injectKeyboardInput(&inputs[0], int32(len(inputs)))
+	if err := b.api.injectKeyboardInput(&inputs[0], int32(len(inputs))); err != nil {
+		return &batchError{unknownPrefix: true, uncertain: true, err: err}
+	}
+	return nil
 }
 
 func (b *winBackend) sendInputKeyboardEvents(events []KeyboardEvent) error {
@@ -375,14 +378,16 @@ func (b *winBackend) sendInputKeyboardEvents(events []KeyboardEvent) error {
 		inputs = append(inputs, keyboardSendInput(ki))
 	}
 	sent, err := b.sendInputs(inputs)
-	if err == nil || sent == 0 {
+	if err == nil {
 		return err
 	}
-	return batchProgress(confirmedKeyboardEvents(events, sent), err)
+	confirmed, partial := keyboardProgress(events, sent)
+	return &batchError{confirmed: confirmed, uncertain: partial, err: err}
 }
 
-func confirmedKeyboardEvents(events []KeyboardEvent, remaining int) int {
+func keyboardProgress(events []KeyboardEvent, remaining int) (int, bool) {
 	for i, event := range events {
+		before := remaining
 		if event.Kind != KeyboardEventText {
 			remaining--
 		} else {
@@ -394,10 +399,10 @@ func confirmedKeyboardEvents(events []KeyboardEvent, remaining int) int {
 			}
 		}
 		if remaining < 0 {
-			return i
+			return i, before > 0
 		}
 	}
-	return len(events)
+	return len(events), false
 }
 
 func keyboardSendInput(ki keyboardInput) input {
@@ -408,25 +413,28 @@ func keyboardSendInput(ki keyboardInput) input {
 
 func (b *winBackend) injectMouseEvents(events []MouseEvent) error {
 	inputs := make([]injectedMouseInput, 0, len(events))
-	for _, event := range events {
+	for i, event := range events {
 		in, err := b.mouseEventInput(event, 0)
 		if err != nil {
-			return err
+			return &batchError{rejectedAt: i, err: err}
 		}
 		inputs = append(inputs, in)
 	}
 	if len(inputs) == 0 {
 		return nil
 	}
-	return b.api.injectMouseInput(&inputs[0], int32(len(inputs)))
+	if err := b.api.injectMouseInput(&inputs[0], int32(len(inputs))); err != nil {
+		return &batchError{unknownPrefix: true, uncertain: true, err: err}
+	}
+	return nil
 }
 
 func (b *winBackend) sendInputMouseEvents(events []MouseEvent) error {
 	inputs := make([]input, 0, len(events))
-	for _, event := range events {
+	for i, event := range events {
 		mi, err := b.mouseEventInput(event, b.inputTag)
 		if err != nil {
-			return err
+			return &batchError{rejectedAt: i, err: err}
 		}
 		inputs = append(inputs, input{
 			Type: inputMouse,

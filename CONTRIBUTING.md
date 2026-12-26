@@ -13,6 +13,13 @@ bash scripts/check.sh
 The check script runs formatting, tests, cross-platform compile checks, and
 `go vet` for the supported targets.
 
+For headless protocol fuzzing and scenario benchmarks:
+
+```sh
+go test -run '^$' -fuzz '^FuzzResponse$' -fuzztime=15s ./internal/hidbridge
+go test -run '^$' -bench '^BenchmarkSequence' -benchmem .
+```
+
 ## Pull Requests
 
 - Keep changes focused and describe the user-visible behavior.
