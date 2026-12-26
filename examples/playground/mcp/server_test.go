@@ -17,6 +17,7 @@ import (
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -42,6 +43,37 @@ func testBinary(t *testing.T) string {
 	return path
 }
 
+// The SDK sends cancellation asynchronously after CallTool returns. Wait
+// for the write, not a server response (a canceled call may have none).
+type observedTransport struct {
+	mcp.Transport
+	canceled chan error
+}
+
+func (t *observedTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &observedConnection{conn, t}, nil
+}
+
+type observedConnection struct {
+	mcp.Connection
+	transport *observedTransport
+}
+
+func (c *observedConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
+	err := c.Connection.Write(ctx, msg)
+	if req, ok := msg.(*jsonrpc.Request); ok && req.Method == "notifications/cancelled" {
+		select {
+		case c.transport.canceled <- err:
+		default:
+		}
+	}
+	return err
+}
+
 func TestBinaryStdio(t *testing.T) {
 	binary := testBinary(t)
 	t.Run("protocol", func(t *testing.T) {
@@ -51,7 +83,8 @@ func TestBinaryStdio(t *testing.T) {
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		client := mcp.NewClient(&mcp.Implementation{Name: "makc-compat", Version: "1"}, nil)
-		session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+		transport := &observedTransport{Transport: &mcp.CommandTransport{Command: cmd}, canceled: make(chan error, 1)}
+		session, err := client.Connect(ctx, transport, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,6 +282,14 @@ func TestBinaryStdio(t *testing.T) {
 				scenarioOf(`{"kind":"key","key":"a","action":"down"},{"kind":"pause","delayMs":5000},{"kind":"key","key":"a","action":"up"}`), ""))})
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("client cancellation: %v", err)
+			}
+			select {
+			case err := <-transport.canceled:
+				if err != nil {
+					t.Fatalf("write cancellation: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("client never sent the cancellation notification")
 			}
 			var next result[simulation]
 			readJSON(t, call(t, "makc_simulate", argsFor(scenarioOf(`{"kind":"key","key":"a","action":"tap"}`), ""), false), &next)
