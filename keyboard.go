@@ -97,7 +97,7 @@ func (k *Keyboard) Inject(ctx context.Context, events ...KeyboardEvent) error {
 		return ErrClosed
 	}
 	return k.client.withInput(ctx, func(ctx context.Context) error {
-		return sendBatches(ctx, events, validateKeyboardEvent, keyboardPause, k.client.backend.InjectKeyboard, nil)
+		return sendRawBatches(ctx, k.client, events, validateKeyboardEvent, keyboardPause, k.client.backend.InjectKeyboard, keyboardControl)
 	})
 }
 

@@ -55,6 +55,8 @@ func Abs(x, y int) MouseMove {
 }
 
 // Rel moves the cursor by a relative delta.
+// With [OpenHID], each axis is a signed 16-bit device count, not a pixel
+// distance. Larger deltas return [ErrHIDRange] when sent, without splitting.
 func Rel(dx, dy int) MouseMove {
 	return MouseMove{X: dx, Y: dy, Relative: true}
 }
