@@ -49,7 +49,7 @@ jobs:
           - {runner: ubuntu-24.04, target: linux-amd64}
           - {runner: ubuntu-24.04-arm, target: linux-arm64}
           - {runner: macos-15-intel, target: darwin-amd64}
-          - {runner: macos-15, target: darwin-arm64}
+          - {runner: macos-26, target: darwin-arm64}
           - {runner: windows-2025, target: windows-amd64, extension: .exe}
           - {runner: windows-11-arm, target: windows-arm64, extension: .exe}
     defaults:
@@ -100,7 +100,7 @@ jobs:
       matrix:
         include:
           - {runner: macos-15-intel, os: darwin, arch: amd64, label: macos}
-          - {runner: macos-15, os: darwin, arch: arm64, label: macos}
+          - {runner: macos-26, os: darwin, arch: arm64, label: macos}
           - {runner: windows-2025, os: windows, arch: amd64, label: windows}
           - {runner: windows-11-arm, os: windows, arch: arm64, label: windows}
     env:
