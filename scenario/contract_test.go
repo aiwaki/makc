@@ -14,6 +14,20 @@ import (
 	"github.com/aiwaki/makc"
 )
 
+func TestClickIgnoresApplicationProfile(t *testing.T) {
+	original := makc.InstantClick
+	t.Cleanup(func() { makc.InstantClick = original })
+	makc.InstantClick = makc.ClickProfile{Count: 2, Hold: time.Second}
+	s, plan, err := Compile([]Step{{Kind: "mouse", Button: "left", Action: "click"}})
+	if err != nil || plan.Plan.EventCount != 2 || plan.Plan.PauseDuration != 0 {
+		t.Fatalf("v1 click changed: %+v, %v", plan.Plan, err)
+	}
+	events := s.Steps[0].Mouse
+	if len(events) != 2 || events[0].State != makc.Down || events[1].State != makc.Up {
+		t.Fatalf("click: %+v", events)
+	}
+}
+
 func TestPlaygroundExport(t *testing.T) {
 	raw, err := os.ReadFile("testdata/playground.json")
 	if err != nil {

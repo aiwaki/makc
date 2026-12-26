@@ -157,7 +157,8 @@ func compileStep(step Step) (makc.InputStep, error) {
 		}
 		switch step.Action {
 		case "click":
-			return makc.ClickStep(button, makc.InstantClick), nil
+			// A v1 click is always one down/up pair, regardless of app defaults.
+			return makc.ClickStep(button, makc.ClickWithHold(0)), nil
 		case "down":
 			return makc.MouseStep(makc.MouseButtonEvent(button, makc.Down)), nil
 		case "up":
