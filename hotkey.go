@@ -97,7 +97,14 @@ func (c *Client) watchChord(parent context.Context, keys []Key, stop context.Can
 type chordState struct {
 	modifiers map[Key]bool
 	trigger   Key
-	down      map[Key]bool
+	down      map[chordPress]bool
+}
+
+// Evdev exposes a device per keyboard. A release must clear only its
+// own press, while the chord can use a modifier held on any keyboard.
+type chordPress struct {
+	key    Key
+	device uintptr
 }
 
 func modifierFamily(k Key) Key {
@@ -129,7 +136,7 @@ func newChord(keys []Key) (chordState, error) {
 		return s, unsupported("hotkey requires a named non-modifier trigger")
 	}
 	s.modifiers = make(map[Key]bool)
-	s.down = make(map[Key]bool)
+	s.down = make(map[chordPress]bool)
 	for _, k := range keys[:len(keys)-1] {
 		family := modifierFamily(k)
 		if family == KeyUnknown || s.modifiers[k] || s.modifiers[family] {
@@ -192,24 +199,22 @@ func (s *chordState) match(e InputEvent) bool {
 	if k != s.trigger && !s.modifiers[k] && !s.modifiers[modifierFamily(k)] {
 		return false
 	}
+	press := chordPress{k, e.Device}
 	if e.Keyboard.State == Up {
-		delete(s.down, k)
+		delete(s.down, press)
 		return false
 	}
-	if s.down[k] {
+	if s.down[press] {
 		return false
 	}
-	s.down[k] = true
+	s.down[press] = true
 	if k != s.trigger {
 		return false
 	}
 	for modifier := range s.modifiers {
-		if s.down[modifier] {
-			continue
-		}
 		matched := false
 		for held := range s.down {
-			if modifierFamily(held) == modifier {
+			if held.key == modifier || modifierFamily(held.key) == modifier {
 				matched = true
 				break
 			}
