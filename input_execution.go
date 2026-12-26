@@ -53,6 +53,35 @@ func (c *Client) pauseInput(ctx context.Context, duration time.Duration) error {
 	return sleepUntil(ctx, duration, lost)
 }
 
+// Raw Inject has no sequence cleanup. On HID, a cancellation that skips a
+// requested release must stop lease renewal, even across a pause. Unpaired
+// presses and cancellations after the last release stay caller-managed.
+func sendRawBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,
+	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error,
+	control func(T) (inputControl, State, bool)) error {
+	b, hid := c.backend.(*hidBackend)
+	if !hid {
+		return sendBatches(ctx, c, events, validate, pause, inject, nil)
+	}
+	confirmedUps := 0
+	err := sendBatches(ctx, c, events, validate, pause, inject, func(event T) {
+		if _, state, ok := control(event); ok && state == Up {
+			confirmedUps++
+		}
+	})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		for _, event := range events {
+			if _, state, ok := control(event); ok && state == Up {
+				if confirmedUps == 0 {
+					return b.recoveryResult(Up, err)
+				}
+				confirmedUps--
+			}
+		}
+	}
+	return err
+}
+
 // sendBatches passes consecutive events directly to the backend and reports
 // their confirmed prefix before handling pauses or propagating errors.
 func sendBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,

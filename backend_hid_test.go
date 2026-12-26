@@ -196,6 +196,63 @@ func TestHIDCanceledHold(t *testing.T) {
 	}
 }
 
+func TestHIDRawCancellationWithPendingRelease(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		run  func(context.Context, *Client) error
+	}{
+		{"keyboard", func(ctx context.Context, c *Client) error {
+			return c.Keyboard.Inject(ctx, KeyDownEvent(KeyA), KeyUpEvent(KeyA))
+		}},
+		{"mouse pause", func(ctx context.Context, c *Client) error {
+			return c.Mouse.Inject(ctx, MouseButtonEvent(ButtonLeft, Down), MousePauseEvent(time.Hour), MouseButtonEvent(ButtonLeft, Up))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, l := hidFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			l.send = func(_ context.Context, _ int) (bool, error) {
+				cancel()
+				return false, nil
+			}
+			err := tt.run(ctx, c)
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrHIDDisconnected) ||
+				l.closed != 1 || len(l.events) != 1 {
+				t.Fatalf("canceled raw batch: %v, closes=%d, events=%v", err, l.closed, l.events)
+			}
+		})
+	}
+}
+
+func TestHIDRawReleaseCancellation(t *testing.T) {
+	c, l := hidFixture(t)
+	if err := c.Keyboard.Press(nil, KeyA); err != nil {
+		t.Fatal(err)
+	}
+	l.send = func(context.Context, int) (bool, error) { return false, context.DeadlineExceeded }
+	err := c.Keyboard.Release(nil, KeyA)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrHIDDisconnected) || l.closed != 1 {
+		t.Fatalf("interrupted release: %v, closes=%d", err, l.closed)
+	}
+}
+
+func TestHIDRawCancellationAfterReleaseKeepsLease(t *testing.T) {
+	c, l := hidFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	l.send = func(_ context.Context, i int) (bool, error) {
+		if i == 1 {
+			cancel()
+		}
+		return false, nil
+	}
+	err := c.Keyboard.Inject(ctx, KeyDownEvent(KeyA), KeyUpEvent(KeyA), KeyboardPauseEvent(time.Hour))
+	if !errors.Is(err, context.Canceled) || l.closed != 0 || len(l.events) != 2 {
+		t.Fatalf("cancel after release: %v, closes=%d, events=%v", err, l.closed, l.events)
+	}
+}
+
 func TestHIDModifierAliasRecovery(t *testing.T) {
 	for _, pair := range [][2]Key{
 		{KeyShift, KeyLeftShift}, {KeyLeftControl, KeyControl}, {KeyAlt, KeyLeftAlt},

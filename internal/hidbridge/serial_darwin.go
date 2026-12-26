@@ -10,5 +10,5 @@ func configure(fd int, raw *unix.Termios) error {
 	if err := unix.IoctlSetTermios(fd, setTermios, raw); err != nil {
 		return err
 	}
-	return unix.IoctlSetPointerInt(fd, unix.TIOCFLUSH, 0)
+	return unix.IoctlSetPointerInt(fd, unix.TIOCFLUSH, unix.TCIOFLUSH)
 }

@@ -47,6 +47,25 @@ func TestSerialPseudoTerminal(t *testing.T) {
 		if _, err := p.read(wait, make([]byte, 1)); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("idle read: %v", err)
 		}
+		// Leave a stale response queued as the next opener would find it.
+		if err := transfer(ctx, peer.write, []byte{0xa5, 0x0f, 0x80}); err != nil {
+			t.Fatal(err)
+		}
+		fd := p.(*serialPort).fd
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		if n, err := unix.Poll(fds, 500); err != nil || n != 1 {
+			t.Fatalf("stale response not queued: %d %v", n, err)
+		}
+		raw, err := unix.IoctlGetTermios(fd, getTermios)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := configure(fd, raw); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := unix.Poll(fds, 0); err != nil || n != 0 {
+			t.Fatalf("stale response after configuration: %d %v", n, err)
+		}
 	}()
 	p, err = openPort(path)
 	if err != nil {

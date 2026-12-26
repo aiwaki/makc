@@ -47,6 +47,9 @@ func openPort(port string) (transport, error) {
 	return p, nil
 }
 
+// x/sys supplies DCB masks, not the unshifted Win32 field values.
+const serialFlags = 1 | windows.DTR_CONTROL_ENABLE | windows.RTS_CONTROL_ENABLE
+
 func (p *serialPort) configure() error {
 	var dcb windows.DCB
 	dcb.DCBlength = uint32(unsafe.Sizeof(dcb))
@@ -55,8 +58,7 @@ func (p *serialPort) configure() error {
 	}
 	dcb.BaudRate, dcb.ByteSize = windows.CBR_115200, 8
 	dcb.Parity, dcb.StopBits = windows.NOPARITY, windows.ONESTOPBIT
-	const binaryMode = 1
-	dcb.Flags = binaryMode | windows.DTR_CONTROL_ENABLE | windows.RTS_CONTROL_ENABLE
+	dcb.Flags = serialFlags
 	if err := windows.SetCommState(p.handle, &dcb); err != nil {
 		return err
 	}

@@ -48,7 +48,11 @@ release/press cycle. Serial commands cannot arm the device.
    discard the session and release autonomously. If USB is unavailable,
    neutral reports must complete before arming again. The controller
    renews every 300 ms and allows at most 500 ms per exchange.
-5. After a fault, call `Close`, inspect the target, re-arm and call
+5. If an active raw `Inject` or `Release` is canceled before a requested
+   release is confirmed, the controller ends the lease. A standalone press
+   is still the caller's responsibility. A request canceled before it starts
+   has no effect, including a release submitted with an expired context.
+6. After a fault, call `Close`, inspect the target, re-arm and call
    `OpenHID` again. The new session does not restore holds, replay failed
    events or inherit sequence numbers. Power loss or USB removal cannot
    guarantee the target application's state.

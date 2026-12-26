@@ -151,7 +151,7 @@ func (m *Mouse) Inject(ctx context.Context, events ...MouseEvent) error {
 }
 
 func (m *Mouse) inject(ctx context.Context, events []MouseEvent) error {
-	return sendBatches(ctx, m.client, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
+	return sendRawBatches(ctx, m.client, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, mouseControl)
 }
 
 func (m *Mouse) runPaired(ctx context.Context, events ...MouseEvent) error {
