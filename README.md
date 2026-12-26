@@ -131,6 +131,9 @@ return err
 ```
 
 Both helpers require the default keyboard listener and its permissions.
+On Linux at least one readable evdev device must advertise the complete
+chord. Mice with only button codes and makc's own virtual keyboard do
+not qualify. Re-register after disconnecting a participating keyboard.
 Press the modifiers after registration, then the trigger. Extra modifiers
 are allowed. Tagged own and marked injected events are ignored where the
 backend can identify them. A lost listener, dropped events or an overrun

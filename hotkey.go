@@ -71,7 +71,7 @@ func (c *Client) watchChord(parent context.Context, keys []Key, stop context.Can
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(contextOrBackground(parent))
-	listener, err := c.Listen(ctx, ListenOptions{Mask: ListenKeyboard})
+	listener, err := c.listen(ctx, ListenOptions{Mask: ListenKeyboard}, &chord)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -141,6 +141,20 @@ func newChord(keys []Key) (chordState, error) {
 		s.modifiers[k] = true
 	}
 	return s, nil
+}
+
+// supports requires the listener's actual key mapping, not the injection
+// mapping. A generic modifier can be satisfied by either physical side.
+func (s chordState) supportedBy(keys map[Key]bool) bool {
+	if !keys[s.trigger] {
+		return false
+	}
+	for k := range s.modifiers {
+		if !keys[k] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *chordState) match(e InputEvent) bool {

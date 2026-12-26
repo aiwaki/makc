@@ -140,9 +140,21 @@ var getDarwinListenAPI = sync.OnceValues(func() (*darwinListenAPI, error) {
 	return la, nil
 })
 
-// ListenInput installs a CGEventTap at the HID stream and dispatches events
-// onto the listener channel. Requires Input Monitoring permission. Replaces
-// the previous "not implemented" stub.
+func (b *darwinBackend) listenChord(ctx context.Context, opts ListenOptions, chord chordState) (*Listener, error) {
+	keys := make(map[Key]bool)
+	for _, code := range darwinKeyCodes {
+		key := darwinKeyFromScanCode(code)
+		keys[key] = true
+		keys[modifierFamily(key)] = true
+	}
+	if !chord.supportedBy(keys) {
+		return nil, unsupported("the macOS event tap cannot report the requested hotkey")
+	}
+	return b.ListenInput(ctx, opts)
+}
+
+// ListenInput installs a CGEventTap and dispatches events onto the listener
+// channel. Requires Input Monitoring permission.
 func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*Listener, error) {
 	if err := checkContext(ctx); err != nil {
 		return nil, err

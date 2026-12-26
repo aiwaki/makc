@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	makcUInputName    = "makc uinput"
 	linuxEvdevNameMax = 256
 	linuxKeyBitsLen   = linuxKeyMax/8 + 1
 
@@ -99,9 +100,16 @@ func (c *linuxEvdevStateCache) keyState(ctx context.Context, code uint16, now ti
 	return Up, nil
 }
 
-func linuxListenEvdev(ctx context.Context, opts ListenOptions) (*Listener, error) {
+func (*linuxBackend) listenChord(ctx context.Context, opts ListenOptions, chord chordState) (*Listener, error) {
+	return linuxListenEvdev(ctx, opts, &chord)
+}
+
+func linuxListenEvdev(ctx context.Context, opts ListenOptions, chord *chordState) (*Listener, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	devices, err := openLinuxEvdevDevices(opts.Mask)
+	if err == nil && chord != nil {
+		devices, err = selectChordDevices(devices, *chord, linuxSupportedKeys)
+	}
 	if err != nil {
 		cancel()
 		return nil, err
@@ -110,10 +118,48 @@ func linuxListenEvdev(ctx context.Context, opts ListenOptions) (*Listener, error
 	events := make(chan InputEvent, opts.Buffer)
 	stats := newListenerStats()
 	done := startListenerJob(func(result chan<- error) {
-		runLinuxEvdevListener(ctx, opts, stats, devices, events, result)
+		runLinuxEvdevListener(ctx, opts, stats, devices, events, result, chord != nil)
 	})
 
 	return newListener(events, done, cancel, stats), nil
+}
+
+// Query supported codes on the actual listener descriptors. EV_KEY alone
+// also matches mice. EVIOCGKEY would report current state, not capability.
+func linuxSupportedKeys(fd int) ([linuxKeyBitsLen]byte, error) {
+	var bits [linuxKeyBitsLen]byte
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd),
+		evIOCGBit(linuxEvKey, uintptr(len(bits))), uintptr(unsafe.Pointer(&bits[0])))
+	if errno != 0 {
+		return bits, errno
+	}
+	return bits, nil
+}
+
+// Takes ownership of devices and closes every rejected descriptor.
+func selectChordDevices(devices []*linuxEvdevDevice, chord chordState, read func(int) ([linuxKeyBitsLen]byte, error)) ([]*linuxEvdevDevice, error) {
+	eligible := devices[:0]
+	for _, d := range devices {
+		bits, err := read(d.fd)
+		if err == nil && d.name != "" && d.name != makcUInputName {
+			keys := make(map[Key]bool)
+			for code, key := range linuxKeysByCode {
+				if bitSet(bits[:], code) {
+					keys[key] = true
+					keys[modifierFamily(key)] = true
+				}
+			}
+			if chord.supportedBy(keys) {
+				eligible = append(eligible, d)
+				continue
+			}
+		}
+		closeLinuxEvdevDevices([]*linuxEvdevDevice{d})
+	}
+	if len(eligible) == 0 {
+		return nil, unsupported("no readable Linux evdev keyboard supports the requested hotkey")
+	}
+	return eligible, nil
 }
 
 func openLinuxEvdevDevices(mask ListenMask) ([]*linuxEvdevDevice, error) {
@@ -210,7 +256,7 @@ func linuxEvdevReadKeys(fd int) ([linuxKeyBitsLen]byte, error) {
 	return bits, err
 }
 
-func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *listenerStats, devices []*linuxEvdevDevice, events chan<- InputEvent, done chan<- error) {
+func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *listenerStats, devices []*linuxEvdevDevice, events chan<- InputEvent, done chan<- error, guard bool) {
 	defer close(events)
 	defer func() { closeLinuxEvdevDevices(devices) }()
 
@@ -254,6 +300,10 @@ func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *liste
 			}
 			if revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 ||
 				errors.Is(readErr, io.EOF) || errors.Is(readErr, unix.ENODEV) || errors.Is(readErr, unix.ENXIO) {
+				if guard {
+					done <- ErrHotkeyLost
+					return
+				}
 				_ = unix.Close(devices[i].fd)
 				devices[i].fd = -1
 				devices = append(devices[:i], devices[i+1:]...)

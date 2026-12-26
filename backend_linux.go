@@ -434,7 +434,7 @@ func (b *linuxBackend) ListenInput(ctx context.Context, opts ListenOptions) (*Li
 	opts = normalizeListenOptions(opts)
 	switch opts.Backend {
 	case ListenBackendAuto, ListenBackendEvdev:
-		return linuxListenEvdev(ctx, opts)
+		return linuxListenEvdev(ctx, opts, nil)
 	case ListenBackendLowLevelHook:
 		return nil, unsupported("low-level hook listening is only available on Windows")
 	case ListenBackendRawInput:
@@ -559,7 +559,7 @@ func (d *uinputDevice) setup(ctx context.Context) error {
 			Version: 1,
 		},
 	}
-	copy(userDev.Name[:], "makc uinput")
+	copy(userDev.Name[:], makcUInputName)
 	if err := writeStruct(d.fd, &userDev); err != nil {
 		return fmt.Errorf("makc: write uinput_user_dev: %w", err)
 	}
