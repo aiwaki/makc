@@ -121,6 +121,10 @@ func newChord(keys []Key) (chordState, error) {
 		return s, unsupported("missing hotkey trigger")
 	}
 	s.trigger = keys[len(keys)-1]
+	switch s.trigger {
+	case KeyLeftButton, KeyRightButton, KeyMiddleButton, KeyXButton1, KeyXButton2:
+		return s, unsupported("a mouse button cannot trigger a keyboard shortcut")
+	}
 	if s.trigger == KeyUnknown || s.trigger.String() == "unknown" || modifierFamily(s.trigger) != KeyUnknown {
 		return s, unsupported("hotkey requires a named non-modifier trigger")
 	}
@@ -141,6 +145,28 @@ func newChord(keys []Key) (chordState, error) {
 		s.modifiers[k] = true
 	}
 	return s, nil
+}
+
+// Low-level Windows hooks do not distinguish repeats. Check the trigger
+// after installing the listener so a pre-held key cannot start a chord.
+func listenIdleTrigger(ctx context.Context, b systemBackend, opts ListenOptions, chord chordState) (*Listener, error) {
+	listener, err := b.ListenInput(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	state, err := b.KeyState(ctx, chord.trigger)
+	if err == nil && state == Up {
+		return listener, nil
+	}
+	if err == nil {
+		err = errors.New("makc: release the hotkey trigger before registering")
+	}
+	listener.Close()
+	return nil, joinError(err, listener.Wait())
+}
+
+func chordLost(l *Listener) bool {
+	return l.Stats().Dropped != 0 || l.Overruns() != 0 || (l.stats != nil && l.stats.interrupted.Load())
 }
 
 // supports requires the listener's actual key mapping, not the injection
@@ -203,7 +229,7 @@ func (s *chordState) watch(ctx context.Context, l *Listener, pressed chan<- stru
 		if ctx.Err() != nil {
 			return nil
 		}
-		if l.Stats().Dropped != 0 || l.Overruns() != 0 {
+		if chordLost(l) {
 			return ErrHotkeyLost
 		}
 		select {
@@ -214,7 +240,7 @@ func (s *chordState) watch(ctx context.Context, l *Listener, pressed chan<- stru
 			if ctx.Err() != nil {
 				return nil
 			}
-			if !open || l.Stats().Dropped != 0 || l.Overruns() != 0 {
+			if !open || chordLost(l) {
 				return ErrHotkeyLost
 			}
 			if s.match(e) {

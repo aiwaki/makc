@@ -78,6 +78,10 @@ const (
 	rawKeyE1    = 0x0004
 )
 
+func (b *winBackend) listenChord(ctx context.Context, opts ListenOptions, chord chordState) (*Listener, error) {
+	return listenIdleTrigger(ctx, b, opts, chord)
+}
+
 func (b *winBackend) ListenInput(ctx context.Context, opts ListenOptions) (*Listener, error) {
 	opts = normalizeListenOptions(opts)
 	switch opts.Backend {

@@ -39,6 +39,7 @@ type linuxEvdevDevice struct {
 	hwheel int32
 	keys   [linuxKeyBitsLen]byte
 	desync bool
+	chord  bool
 }
 
 const linuxEvdevRefreshInterval = time.Second
@@ -118,7 +119,7 @@ func linuxListenEvdev(ctx context.Context, opts ListenOptions, chord *chordState
 	events := make(chan InputEvent, opts.Buffer)
 	stats := newListenerStats()
 	done := startListenerJob(func(result chan<- error) {
-		runLinuxEvdevListener(ctx, opts, stats, devices, events, result, chord != nil)
+		runLinuxEvdevListener(ctx, opts, stats, devices, events, result)
 	})
 
 	return newListener(events, done, cancel, stats), nil
@@ -150,6 +151,7 @@ func selectChordDevices(devices []*linuxEvdevDevice, chord chordState, read func
 				}
 			}
 			if chord.supportedBy(keys) {
+				d.chord = true
 				eligible = append(eligible, d)
 				continue
 			}
@@ -256,7 +258,7 @@ func linuxEvdevReadKeys(fd int) ([linuxKeyBitsLen]byte, error) {
 	return bits, err
 }
 
-func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *listenerStats, devices []*linuxEvdevDevice, events chan<- InputEvent, done chan<- error, guard bool) {
+func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *listenerStats, devices []*linuxEvdevDevice, events chan<- InputEvent, done chan<- error) {
 	defer close(events)
 	defer func() { closeLinuxEvdevDevices(devices) }()
 
@@ -300,7 +302,7 @@ func runLinuxEvdevListener(ctx context.Context, opts ListenOptions, stats *liste
 			}
 			if revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 ||
 				errors.Is(readErr, io.EOF) || errors.Is(readErr, unix.ENODEV) || errors.Is(readErr, unix.ENXIO) {
-				if guard {
+				if devices[i].chord {
 					done <- ErrHotkeyLost
 					return
 				}
@@ -421,6 +423,9 @@ func linuxEvdevEvent(device *linuxEvdevDevice, ev linuxInputEvent, opts ListenOp
 			device.hwheel += ev.Value
 		}
 	case linuxEvKey:
+		if device.chord && ev.Value == 2 { // evdev autorepeat, possibly held before registration
+			return
+		}
 		if ev.Code <= linuxKeyMax {
 			bit := byte(1 << (ev.Code % 8))
 			if ev.Value == 0 {

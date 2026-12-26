@@ -207,12 +207,12 @@ type ListenerStats struct {
 	Dropped uint64
 }
 
-// listenerStats is the internal counter pair shared between the goroutine
-// producing events and Listener.Stats.
+// listenerStats is shared between the producer and listener.
 type listenerStats struct {
-	delivered atomic.Uint64
-	dropped   atomic.Uint64
-	overruns  atomic.Uint64
+	delivered   atomic.Uint64
+	dropped     atomic.Uint64
+	overruns    atomic.Uint64
+	interrupted atomic.Bool // Native listener paused; events may have been missed.
 }
 
 func newListenerStats() *listenerStats {

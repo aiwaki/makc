@@ -150,7 +150,7 @@ func (b *darwinBackend) listenChord(ctx context.Context, opts ListenOptions, cho
 	if !chord.supportedBy(keys) {
 		return nil, unsupported("the macOS event tap cannot report the requested hotkey")
 	}
-	return b.ListenInput(ctx, opts)
+	return listenIdleTrigger(ctx, b, opts, chord)
 }
 
 // ListenInput installs a CGEventTap and dispatches events onto the listener
@@ -204,6 +204,7 @@ func (b *darwinBackend) ListenInput(ctx context.Context, opts ListenOptions) (*L
 
 // tapDispatcher is the per-listener routing target for the shared callback.
 type tapDispatcher struct {
+	stats   *listenerStats
 	emit    func(InputEvent)
 	tapPort uintptr // for re-enable on tap-disabled events
 	api     *darwinListenAPI
@@ -215,7 +216,7 @@ func (b *darwinBackend) runEventTapListener(ctx context.Context, api *darwinList
 	defer close(events)
 	defer b.activeListener.Store(false)
 
-	dispatcher := &tapDispatcher{api: api}
+	dispatcher := &tapDispatcher{api: api, stats: stats}
 
 	dispatcher.emit = func(event InputEvent) {
 		markOwnInputEvent(&event, b.InputTag())
@@ -327,6 +328,11 @@ func dispatchDarwinTap(_ uintptr, eventType uint32, event, refcon uintptr) uintp
 	}
 	d := value.(*tapDispatcher)
 	if eventType == cgEventTapDisabledByTimeout || eventType == cgEventTapDisabledByUserInput {
+		// Re-enabling is sufficient for ordinary listeners, but a shortcut
+		// can no longer trust its pressed-key state after a gap.
+		if d.stats != nil {
+			d.stats.interrupted.Store(true)
+		}
 		d.api.cgEventTapEnable(d.tapPort, true)
 	} else if eventType == cgEventScrollWheel {
 		darwinEmitScroll(d.api, event, d.emit)

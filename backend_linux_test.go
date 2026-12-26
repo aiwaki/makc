@@ -378,7 +378,7 @@ func TestLinuxHotkeyLostOnParticipatingDisconnect(t *testing.T) {
 		if err := unix.Pipe2(fds[:], unix.O_NONBLOCK|unix.O_CLOEXEC); err != nil {
 			t.Fatal(err)
 		}
-		devices[i] = &linuxEvdevDevice{fd: fds[0]}
+		devices[i] = &linuxEvdevDevice{fd: fds[0], chord: true}
 		if i == 0 {
 			unix.Close(fds[1])
 		} else {
@@ -389,9 +389,23 @@ func TestLinuxHotkeyLostOnParticipatingDisconnect(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	events := make(chan InputEvent)
-	runLinuxEvdevListener(ctx, ListenOptions{Mask: ListenKeyboard}, newListenerStats(), devices, events, done, true)
+	runLinuxEvdevListener(ctx, ListenOptions{Mask: ListenKeyboard}, newListenerStats(), devices, events, done)
 	if err := <-done; !errors.Is(err, ErrHotkeyLost) || devices[0].fd != -1 || devices[1].fd != -1 {
 		t.Fatalf("loss %v: %v", err, devices)
+	}
+}
+
+func TestLinuxHotkeyDoesNotStartOnAutorepeat(t *testing.T) {
+	out := make(chan InputEvent, 2)
+	press := linuxInputEvent{Type: linuxEvKey, Code: 1, Value: 2}
+	for _, guard := range []bool{true, false} {
+		linuxEvdevEvent(&linuxEvdevDevice{chord: guard}, press, ListenOptions{Mask: ListenKeyboard}, newListenerStats(), out)
+		if guard && len(out) != 0 {
+			t.Fatal("repeat reached chord")
+		}
+	}
+	if len(out) != 1 {
+		t.Fatal("ordinary listener lost repeat")
 	}
 }
 

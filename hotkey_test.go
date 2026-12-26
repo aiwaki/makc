@@ -13,6 +13,11 @@ func keyStroke(k Key, s State) InputEvent {
 }
 
 func TestHotkeyMatcher(t *testing.T) {
+	for _, k := range []Key{KeyLeftButton, KeyRightButton, KeyMiddleButton, KeyXButton1, KeyXButton2} {
+		if _, err := newChord([]Key{k}); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("accepted mouse trigger: %s", k)
+		}
+	}
 	for _, bad := range [][]Key{nil, {KeyUnknown}, {Key(0xfffe)}, {KeyControl}, {KeyA, KeyB}, {KeyShift, KeyShift, KeyS}, {KeyControl, KeyLeftControl, KeyS}, {KeyRightAlt, KeyAlt, KeyS}} {
 		if _, err := newChord(bad); !errors.Is(err, ErrUnsupported) {
 			t.Errorf("accepted %v", bad)
@@ -155,8 +160,29 @@ func TestEmergencyStopReleasesHeldButton(t *testing.T) {
 	}
 }
 
+type heldTriggerBackend struct{ *hotkeyBackend }
+
+func (heldTriggerBackend) KeyState(context.Context, Key) (State, error) { return Down, nil }
+
+func TestHotkeyHeldAtRegistration(t *testing.T) {
+	_, b := hotkeyClient(t)
+	chord, err := newChord([]Key{KeyEscape})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := listenIdleTrigger(context.Background(), heldTriggerBackend{b}, ListenOptions{Mask: ListenKeyboard}, chord)
+	if l != nil || err == nil {
+		t.Fatal("pre-held key armed a shortcut")
+	}
+	select {
+	case <-b.finished:
+	default:
+		t.Fatal("listener leaked")
+	}
+}
+
 func TestEmergencyStopFailsClosed(t *testing.T) {
-	for _, loss := range []string{"dropped", "overrun", "closed", "parent"} {
+	for _, loss := range []string{"dropped", "overrun", "interrupted", "closed", "parent"} {
 		t.Run(loss, func(t *testing.T) {
 			c, b := hotkeyClient(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -172,6 +198,8 @@ func TestEmergencyStopFailsClosed(t *testing.T) {
 				b.stats.dropped.Add(1)
 			case "overrun":
 				b.stats.overruns.Add(1)
+			case "interrupted":
+				b.stats.interrupted.Store(true)
 			case "closed":
 				close(b.lost)
 			case "parent":
