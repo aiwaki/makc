@@ -10,6 +10,7 @@ import (
 	"syscall/js"
 
 	"github.com/aiwaki/makc/examples/playground/internal/engine"
+	"github.com/aiwaki/makc/scenario"
 )
 
 var playgroundVersion = "dev"
@@ -107,7 +108,22 @@ func main() {
 		}
 		return nil
 	})
-	js.Global().Set("makcPlayground", map[string]any{"import": decodeDocument, "plan": plan, "run": run, "stop": stop})
+	record := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		id, raw := args[0].Int(), args[1].String()
+		var samples []scenario.PointerSample
+		if len(raw) > scenario.MaxScenarioBytes || json.Unmarshal([]byte(raw), &samples) != nil {
+			publish(id, response{Problem: &engine.Problem{Step: -1, Message: "Invalid pointer take."}})
+			return nil
+		}
+		doc, err := scenario.RecordPointer(samples)
+		if err != nil {
+			publish(id, response{Problem: scenario.DescribeError(err)})
+		} else {
+			publish(id, response{Document: &doc})
+		}
+		return nil
+	})
+	js.Global().Set("makcPlayground", map[string]any{"import": decodeDocument, "plan": plan, "run": run, "stop": stop, "record": record})
 	js.Global().Call("postMessage", map[string]any{"type": "ready", "version": playgroundVersion})
 	select {}
 }
