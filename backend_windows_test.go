@@ -3,9 +3,22 @@
 package makc
 
 import (
+	"errors"
 	"math"
 	"testing"
 )
+
+func TestWindowsTranslationFailureBeforeSend(t *testing.T) {
+	b := new(winBackend)
+	events := []MouseEvent{MouseMoveEvent(Rel(1, 2)), {Kind: 255}}
+	_, keyboardErr := keyboardEventInputs([]KeyboardEvent{KeyDownEvent(KeyA), KeyUpEvent(KeyUnknown)}, 0)
+	for _, err := range []error{keyboardErr, b.injectMouseEvents(events), b.sendInputMouseEvents(events)} {
+		var failure *batchError
+		if !errors.As(err, &failure) || failure.confirmed != 0 || failure.rejectedAt != 1 || failure.uncertain {
+			t.Fatalf("unexpected translation result: %+v", err)
+		}
+	}
+}
 
 func TestAbsoluteMouseCoordinateBounds(t *testing.T) {
 	for _, tt := range []struct {

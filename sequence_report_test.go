@@ -23,17 +23,21 @@ func TestMappedModifierRecovery(t *testing.T) {
 	for _, kind := range []KeyboardInjectionBackend{KeyboardInjectionCGEvent, KeyboardInjectionUInput, KeyboardInjectionXDGPortal} {
 		b := &testInputBackend{keys: make(map[Key]State)}
 		c := newClient(mappedKeyboard{b, kind})
-		for _, key := range []Key{KeyControl, KeyShift, KeyAlt} {
+		for key, left := range map[Key]Key{KeyControl: KeyLeftControl, KeyShift: KeyLeftShift, KeyAlt: KeyLeftAlt} {
 			b.send = func(_ context.Context, batch TestBatch) (int, error) {
 				if batch.Len() == 2 {
 					return 1, io.ErrShortWrite
 				}
 				return batch.Len(), nil
 			}
-			s := NewInputSequence(KeyboardStep(KeyDownEvent(key), KeyUpEvent(leftModifierKey(key))))
+			s := NewInputSequence(KeyboardStep(KeyDownEvent(key), KeyUpEvent(left)))
 			r, err := c.RunWithReport(nil, s)
 			if !errors.Is(err, io.ErrShortWrite) || r.RecoveryReleases != 1 || len(r.RemainingHolds) != 0 {
 				t.Fatalf("%v %v: %+v %v", kind, key, r, err)
+			}
+			release := b.batches[len(b.batches)-1].Batch.Keyboard
+			if len(release) != 1 || release[0] != KeyUpEvent(left) {
+				t.Fatalf("%v: expected release of %v, got %+v", kind, left, release)
 			}
 		}
 		c.Close()
