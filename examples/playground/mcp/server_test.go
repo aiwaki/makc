@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiwaki/makc/examples/playground/internal/engine"
+	"github.com/aiwaki/makc/scenario"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -76,6 +76,13 @@ func (c *observedConnection) Write(ctx context.Context, msg jsonrpc.Message) err
 
 func TestBinaryStdio(t *testing.T) {
 	binary := testBinary(t)
+	t.Run("version", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, binary, "--version").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "makc-mcp "+version {
+			t.Fatalf("version: %q (%v)", out, err)
+		}
+	})
 	t.Run("protocol", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -203,7 +210,7 @@ func TestBinaryStdio(t *testing.T) {
 					t.Fatalf("page %d next offset: %v", tt.offset, p.NextOffset)
 				}
 				for i, step := range *p.Steps {
-					if step.StepIndex != tt.offset+i || step.Kind != "pause" || step.PauseMS != 5000 || step.EventCount != 0 {
+					if step.StepIndex != tt.offset+i || step.Kind != "pause" || step.StartMS != int64(tt.offset+i)*5000 || step.PauseMS != 5000 || step.EventCount != 0 {
 						t.Fatalf("page %d row: %+v", tt.offset, step)
 					}
 				}
@@ -219,7 +226,7 @@ func TestBinaryStdio(t *testing.T) {
 			for _, limit := range []struct {
 				tool string
 				size int
-			}{{"makc_validate", engine.MaxAnalysisScenarioBytes}, {"makc_simulate", engine.MaxScenarioBytes}} {
+			}{{"makc_validate", scenario.MaxAnalysisScenarioBytes}, {"makc_simulate", scenario.MaxScenarioBytes}} {
 				// Keep the padding inside a valid JSON string: the SDK compacts whitespace.
 				left, right := `{"kind":"key","action":"tap","key":"a`, `"}`
 				padding := strings.Repeat(" ", limit.size-len(scenarioOf(left+right)))
@@ -316,7 +323,7 @@ func TestBinaryStdio(t *testing.T) {
 }
 
 func TestSimulationPreservesSeparateReleaseError(t *testing.T) {
-	out := simulationOf(engine.Trace{
+	out := simulationOf(scenario.Trace{
 		Outcome: "failed", FailedStep: 0, Error: "short write", ReleaseError: "release failed", Held: []string{"Key A"},
 	})
 	if out.FailedStep == nil || *out.FailedStep != 0 || out.Error != "short write" ||

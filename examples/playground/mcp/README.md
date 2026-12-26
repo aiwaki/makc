@@ -4,9 +4,9 @@
 
 ## Install
 
-Download a binary for Windows, macOS, or Linux (x64 or ARM64) and the SHA-256 checksums from the [MCP release](https://github.com/aiwaki/makc/releases/tag/makc-mcp-v0.1.0). On macOS and Linux, make the downloaded file executable with `chmod +x`. Configure your client with its absolute path.
+Download a binary for Windows, macOS, or Linux (x64 or ARM64) and the SHA-256 checksums from the [MCP release](https://github.com/aiwaki/makc/releases/tag/makc-mcp-v0.2.0). On macOS and Linux, make the downloaded file executable with `chmod +x`. Run the binary with `--version` to check the installation. Configure your client with its absolute path and no arguments.
 
-To build from a checkout, use Go 1.25 or later. This module pins [MCP Go SDK v1.9.0](https://github.com/modelcontextprotocol/go-sdk/tree/v1.9.0); the library module still targets Go 1.23.
+To build from a checkout, use Go 1.25 or later. This module pins [MCP Go SDK v1.9.0](https://github.com/modelcontextprotocol/go-sdk/tree/v1.9.0) and the published [makc v1.0.0](https://github.com/aiwaki/makc/releases/tag/v1.0.0). The library module still targets Go 1.23.
 
 ```sh
 cd examples/playground/mcp
@@ -79,7 +79,11 @@ All tools take the JSON v1 export as a `scenario` **object**, not a path or a JS
 
 Use `partial` for a short write or `cancel` to simulate cancellation at an input-producing step, after accepting `accepted` logical events from its batch. Both return `ok: true`, with a simulation outcome of `failed` or `canceled`. A failed recovery is reported separately as `release_error`. The simulator attempts to release confirmed presses with a matching release in the plan; deliberately unpaired holds can remain in `held`. Client cancellation cancels the request itself.
 
-All tools advertise the [shared JSON v1 schema](../../../scenario/v1.schema.json).
+On each dry-run page, `start_ms` is the sum of programmed pauses before
+the step, measured from the beginning of the scenario, not the page.
+It is a planned offset, not a measurement of elapsed time.
+
+All tools advertise the [shared JSON v1 schema](https://github.com/aiwaki/makc/blob/v1.0.0/scenario/v1.schema.json).
 Simulation includes `completed_steps`, the optional zero-based `failed_event`,
 `programmed_pause_ms`, `elapsed_ms`, `recovery_attempts` and
 `delivery_uncertain`. The latter describes the test backend only. A
