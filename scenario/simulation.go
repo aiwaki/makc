@@ -1,4 +1,4 @@
-package engine
+package scenario
 
 import (
 	"context"
@@ -12,12 +12,14 @@ import (
 	"github.com/aiwaki/makc"
 )
 
+// Fault selects an optional partial send or cancellation at a zero-based step.
 type Fault struct {
 	Mode     string `json:"mode"`
 	Step     int    `json:"step"`
 	Accepted int    `json:"accepted"`
 }
 
+// Attempt describes one simulated batch, including recovery.
 type Attempt struct {
 	Step     int          `json:"step"`
 	Recovery bool         `json:"recovery"`
@@ -26,24 +28,43 @@ type Attempt struct {
 	Error    string       `json:"error,omitempty"`
 }
 
+// TraceEvent describes a logical event without text contents.
 type TraceEvent struct {
 	Label string `json:"label"`
 	State string `json:"state,omitempty"`
 }
 
+// Trace is a headless run result. An intentional fault is a result, not a Go error.
 type Trace struct {
-	Outcome      string      `json:"outcome"`
-	FailedStep   int         `json:"failedStep"`
-	Error        string      `json:"error,omitempty"`
-	ReleaseError string      `json:"releaseError,omitempty"`
-	Attempts     []Attempt   `json:"attempts"`
-	Path         []PathPoint `json:"path"`
-	Held         []string    `json:"held"`
-	Accepted     int         `json:"accepted"`
-	Released     int         `json:"released"`
+	Report       makc.ExecutionReport `json:"report"`
+	Outcome      string               `json:"outcome"`
+	FailedStep   int                  `json:"failedStep"`
+	Error        string               `json:"error,omitempty"`
+	ReleaseError string               `json:"releaseError,omitempty"`
+	Attempts     []Attempt            `json:"attempts"`
+	Path         []PathPoint          `json:"path"`
+	Held         []string             `json:"held"`
+	Accepted     int                  `json:"accepted"`
+	Released     int                  `json:"released"`
 }
 
+// Simulate waits for programmed pauses and respects cancellation.
 func Simulate(ctx context.Context, steps []Step, fault Fault) (Trace, error) {
+	return simulate(ctx, steps, fault, false)
+}
+
+// SimulateVirtual runs the same test backend without sleeping.
+func SimulateVirtual(ctx context.Context, steps []Step, fault Fault) (Trace, error) {
+	return simulate(ctx, steps, fault, true)
+}
+
+func simulate(ctx context.Context, steps []Step, fault Fault, virtual bool) (Trace, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return Trace{}, err
+	}
 	seq, inspection, err := Compile(steps)
 	if err != nil {
 		return Trace{}, err
@@ -58,7 +79,7 @@ func Simulate(ctx context.Context, steps []Step, fault Fault) (Trace, error) {
 	var sources []int
 	nextBatch := 0
 	faultFired := false
-	client, recorder := makc.NewTestClient(func(callCtx context.Context, batch makc.TestBatch) (int, error) {
+	send := func(callCtx context.Context, batch makc.TestBatch) (int, error) {
 		// Release attempts get a fresh context even when the run was canceled.
 		if faultFired || (ctx.Err() != nil && callCtx.Err() == nil) {
 			sources = append(sources, -1)
@@ -83,11 +104,19 @@ func Simulate(ctx context.Context, steps []Step, fault Fault) (Trace, error) {
 			return fault.Accepted, context.Canceled
 		}
 		return fault.Accepted, io.ErrShortWrite
-	})
+	}
+	opts := []makc.TestOption{makc.WithTestSend(send)}
+	if virtual {
+		opts = append(opts, makc.WithVirtualTime())
+	}
+	client, recorder := makc.NewTestClientWithOptions(opts...)
 	defer client.Close()
 
-	runErr := client.Run(ctx, seq)
-	return traceOf(recorder.Batches(), sources, runErr), nil
+	report, runErr := client.RunWithReport(ctx, seq)
+	trace := traceOf(recorder.Batches(), sources, runErr)
+	trace.Report = report
+	trace.Accepted, trace.Released = report.ConfirmedEvents, report.RecoveryReleases
+	return trace, nil
 }
 
 func faultBatch(inspection Inspection, fault Fault) (int, error) {
@@ -139,11 +168,6 @@ func traceOf(results []makc.TestBatchResult, sources []int, runErr error) Trace 
 		attempt := Attempt{Step: step, Recovery: step < 0, Accepted: result.Confirmed}
 		if result.Err != nil {
 			attempt.Error = result.Err.Error()
-		}
-		if attempt.Recovery {
-			trace.Released += result.Confirmed
-		} else {
-			trace.Accepted += result.Confirmed
 		}
 		for k, event := range result.Batch.Mouse {
 			var entry TraceEvent

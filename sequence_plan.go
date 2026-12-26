@@ -51,11 +51,11 @@ func validateInputSteps(steps []InputStep, holds *inputHolds) error {
 					return &SequenceValidationError{StepIndex: i, EventIndex: j, Err: err}
 				}
 				if holds != nil {
-					holds.expect(keyboardControl(event))
+					holds.expect(holds.keyboardControl(event))
 				}
 			}
 		default:
-			return &SequenceValidationError{StepIndex: i, EventIndex: -1, Err: unsupported("unknown input sequence step")}
+			return &SequenceValidationError{StepIndex: i, EventIndex: -1, Err: invalidStepError(step.Kind)}
 		}
 	}
 	return nil
@@ -220,12 +220,13 @@ func (h *sequencePlanHolds) observe(stepIndex, eventIndex int, control inputCont
 		if h.pressed == nil {
 			h.pressed = make(map[inputControl]SequenceWarning)
 		}
-		h.pressed[control] = SequenceWarning{SequenceUnmatchedPress, stepIndex, eventIndex, describeSequenceControl(control)}
+		h.pressed[control] = SequenceWarning{Kind: SequenceUnmatchedPress, StepIndex: stepIndex, EventIndex: eventIndex}
 	}
 }
 
 func (h *sequencePlanHolds) warnings() []SequenceWarning {
-	for _, warning := range h.pressed {
+	for control, warning := range h.pressed {
+		warning.Control = describeSequenceControl(control)
 		h.unmatched = append(h.unmatched, warning)
 	}
 	slices.SortFunc(h.unmatched, func(a, b SequenceWarning) int {

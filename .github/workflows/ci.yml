@@ -39,6 +39,9 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: HID session security regression tests
+        run: go test -mod=readonly -count=1 -v -run '^TestSecurity' ./internal/hidbridge
+
       - name: Portal cancellation on an isolated D-Bus session
         run: dbus-run-session -- env MAKC_TEST_PORTAL_BUS=1 go test -run '^TestPortalCanceledReplyDBusIntegration$' -count=1 -v .
 
@@ -52,33 +55,39 @@ jobs:
           sudo chmod a+rw /dev/uinput
           MAKC_TEST_UINPUT=1 go test . -run TestLinuxUInputDeviceOpenIntegration -count=1 -v
 
-      - name: Windows ARM64 compile tests
-        run: GOOS=windows GOARCH=arm64 go test -exec=true ./...
-
-      - name: macOS ARM64 compile tests
-        run: GOOS=darwin GOARCH=arm64 go test -exec=true ./...
-
-      - name: Linux ARM64 compile tests
-        run: GOOS=linux GOARCH=arm64 go test -exec=true ./...
-
       - name: Vet
         run: go vet ./...
 
-      - name: Windows ARM64 vet
-        run: GOOS=windows GOARCH=arm64 go vet ./...
-
-      - name: macOS ARM64 vet
-        run: GOOS=darwin GOARCH=arm64 go vet ./...
-
-      - name: Linux ARM64 vet
-        run: GOOS=linux GOARCH=arm64 go vet ./...
+  arm64:
+    name: Compile and vet (${{ matrix.target }}/arm64)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows, darwin, linux]
+    env:
+      GOOS: ${{ matrix.target }}
+      GOARCH: arm64
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+      - run: go test -mod=readonly -exec=true ./...
+      - run: go vet -mod=readonly ./...
 
   native:
     name: Native tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Exercise both Darwin ABIs across a change's lifecycle. ARM64 is
+        # also compiled and vetted above on every pull request.
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

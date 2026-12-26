@@ -167,17 +167,35 @@ func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
 }
 
 func (c *Client) runInput(ctx context.Context, steps []InputStep) error {
-	var holds inputHolds
+	return c.executeInput(ctx, steps, nil)
+}
+
+func (c *Client) executeInput(ctx context.Context, steps []InputStep, trace *executionTrace) error {
+	holds := inputHolds{trace: trace}
+	switch c.backend.KeyboardInjection() {
+	case KeyboardInjectionHID, KeyboardInjectionCGEvent, KeyboardInjectionUInput, KeyboardInjectionXDGPortal:
+		holds.physicalKey = leftModifierKey
+	}
 	if err := validateInputSteps(steps, &holds); err != nil {
+		if trace != nil {
+			invalid := err.(*SequenceValidationError)
+			trace.FailedStep, trace.FailedEvent = invalid.StepIndex, invalid.EventIndex
+		}
 		return err
 	}
 	for i, step := range steps {
 		if err := c.runInputStep(ctx, step, &holds); err != nil {
+			if trace != nil {
+				trace.FailedStep = i
+			}
 			return &SequenceExecutionError{
 				StepIndex:  i,
 				Err:        err,
 				ReleaseErr: holds.release(ctx, c.backend),
 			}
+		}
+		if trace != nil {
+			trace.CompletedSteps++
 		}
 	}
 	return nil
@@ -194,16 +212,16 @@ func (c *Client) runInputStep(ctx context.Context, step InputStep, holds *inputH
 		if len(step.Mouse) == 0 {
 			return nil
 		}
-		return sendBatches(ctx, step.Mouse, nil, mousePause, c.backend.InjectMouse,
-			func(event MouseEvent) { holds.confirm(mouseControl(event)) })
+		return sendBatches(ctx, c, step.Mouse, nil, mousePause, c.backend.InjectMouse,
+			func(event MouseEvent) { holds.confirm(mouseControl(event)) }, holds.trace)
 	case InputStepKeyboard:
 		if len(step.Keyboard) == 0 {
 			return nil
 		}
-		return sendBatches(ctx, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
-			func(event KeyboardEvent) { holds.confirm(keyboardControl(event)) })
+		return sendBatches(ctx, c, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
+			func(event KeyboardEvent) { holds.confirm(holds.keyboardControl(event)) }, holds.trace)
 	case InputStepPause:
-		return sleepContext(ctx, step.Duration)
+		return c.pauseInput(ctx, step.Duration)
 	default:
 		return unsupported("unknown input sequence step")
 	}

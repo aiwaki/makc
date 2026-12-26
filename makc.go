@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	// ErrUnsupported is returned when the selected backend cannot run on the
-	// current operating system or platform build.
+	// ErrUnsupported indicates an unavailable backend or an operation,
+	// mapping or protocol the selected backend does not support.
 	ErrUnsupported = errors.New("makc: unsupported backend")
 
 	// ErrClosed is returned after Client.Close has been called.
@@ -50,6 +50,9 @@ const (
 
 	// MouseInjectionTest is reported by clients created with NewTestClient.
 	MouseInjectionTest
+
+	// MouseInjectionHID is reported by OpenHID. Auto never selects it.
+	MouseInjectionHID
 )
 
 func (b MouseInjectionBackend) String() string {
@@ -68,6 +71,8 @@ func (b MouseInjectionBackend) String() string {
 		return "xdgportal"
 	case MouseInjectionTest:
 		return "test"
+	case MouseInjectionHID:
+		return "hid"
 	default:
 		return "unknown"
 	}
@@ -103,6 +108,9 @@ const (
 
 	// KeyboardInjectionTest is reported by clients created with NewTestClient.
 	KeyboardInjectionTest
+
+	// KeyboardInjectionHID is reported by OpenHID. Auto never selects it.
+	KeyboardInjectionHID
 )
 
 func (b KeyboardInjectionBackend) String() string {
@@ -121,6 +129,8 @@ func (b KeyboardInjectionBackend) String() string {
 		return "xdgportal"
 	case KeyboardInjectionTest:
 		return "test"
+	case KeyboardInjectionHID:
+		return "hid"
 	default:
 		return "unknown"
 	}
@@ -224,7 +234,8 @@ type Client struct {
 	listeners map[*Listener]struct{}
 }
 
-// Open initializes a makc client.
+// Open initializes a platform client. Use [OpenHID] for an external
+// companion; neither HID diagnostic value is a valid platform selection.
 func Open(opts ...Option) (*Client, error) {
 	return OpenContext(context.Background(), opts...)
 }
@@ -246,6 +257,9 @@ func OpenContext(ctx context.Context, opts ...Option) (*Client, error) {
 		}
 	}
 
+	if cfg.mouseInjection == MouseInjectionHID || cfg.keyboardInjection == KeyboardInjectionHID {
+		return nil, unsupported("use OpenHID for both devices on one companion")
+	}
 	if cfg.mouseInjection == MouseInjectionTest || cfg.keyboardInjection == KeyboardInjectionTest {
 		return nil, unsupported("use NewTestClient for the test backend")
 	}

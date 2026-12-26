@@ -1,7 +1,8 @@
-package engine
+package scenario
 
 import "time"
 
+// Byte and step caps for the replay and analysis profiles.
 const (
 	MaxScenarioBytes         = 64 * 1024
 	MaxSteps                 = 64

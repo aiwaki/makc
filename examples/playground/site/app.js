@@ -190,6 +190,7 @@ function setControls() {
     control.disabled = busy || control.dataset.limit === "true";
   }
   $("#import-button").disabled = busy || engine !== "ready" || importID !== 0;
+  $("#export-button").disabled = pending || importID !== 0 || !inspection;
   $("#reset-button").disabled = busy;
   $("#add-step").disabled = busy || steps.length >= maxSteps;
   const batch = selectedBatch();
@@ -200,6 +201,7 @@ function setControls() {
 
 const batches = () => pending ? [] : inspection?.batches ?? [];
 const selectedBatch = () => batches().find((batch) => batch.step === fault.step);
+const activeFault = () => selectedBatch() ? fault : { mode: "none" };
 const maxAccepted = (batch) => Math.max(0, batch.count - (fault.mode === "partial" ? 1 : 0));
 
 function renderFault() {
@@ -253,9 +255,50 @@ function renderInspector() {
     `<div class="warning-row" data-warning="true">${icon("circle-alert")}<span>Step ${formatIndex(warning.StepIndex)} · ${escape(warning.Control)} · ${escape(warning.Kind.replaceAll("-", " "))}</span></div>`).join("")
     : plan ? `<div class="warning-row">${icon("circle-check")}<span>No unmatched controls</span></div>` : "";
   renderTrace();
+  renderTimeline(plan, traceVisible);
   renderFault();
   paintChart();
 }
+
+function renderTimeline(plan, result) {
+  const track = $("#timeline-track");
+  // Edits can change the step list before the worker returns the new plan.
+  track.inert = pending || activeRun !== 0;
+  if (pending) return;
+  $("#timeline").hidden = !plan?.Steps.length;
+  if (!plan?.Steps.length) {
+    track.replaceChildren();
+    return;
+  }
+  const report = result?.report;
+  $("#timeline-summary").textContent = report
+    ? `${report.CompletedSteps}/${plan.Steps.length} complete · ${duration(report.Elapsed)} elapsed`
+    : `${duration(plan.PauseDuration)} programmed`;
+  let time = 0;
+  track.innerHTML = plan.Steps.map((item, i) => {
+    const meta = catalog[steps[i].kind];
+    const start = duration(time);
+    time += item.PauseDuration;
+    const label = item.PauseDuration ? `+${duration(item.PauseDuration)}` : start;
+    const state = !report ? "planned" : i === report.FailedStep ? "interrupted"
+      : i < report.CompletedSteps ? "completed" : "skipped";
+    const title = `Step ${formatIndex(i)}: ${meta.title} at ${start}, ${state}`;
+    return `<button type="button" class="timeline-step" data-step="${i}" data-state="${state}"
+      data-kind="${steps[i].kind}" title="${title}" aria-label="${title}">
+      <span>${icon(state === "interrupted" ? "circle-alert" : meta.icon)}${formatIndex(i)}</span>
+      <span class="mono">${label}</span></button>`;
+  }).join("");
+  const interrupted = track.querySelector('[data-state="interrupted"]');
+  if (interrupted) track.scrollLeft = interrupted.offsetLeft - (track.clientWidth - interrupted.offsetWidth) / 2;
+}
+
+$("#timeline-track").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-step]");
+  if (!button) return;
+  const row = $("#steps").children[Number(button.dataset.step)];
+  row?.scrollIntoView({ block: "center" });
+  row?.querySelector("input, select")?.focus({ preventScroll: true });
+});
 
 function renderTrace() {
   const box = $("#trace-content");
@@ -264,7 +307,8 @@ function renderTrace() {
     return;
   }
   const title = { completed: "Simulation completed", failed: "Simulated send failed", canceled: "Simulation canceled" }[trace.outcome] ?? "Simulation ended";
-  const last = trace.failedStep >= 0 ? `Step ${formatIndex(trace.failedStep)}` : "";
+  const event = trace.report?.FailedEvent;
+  const last = trace.failedStep >= 0 ? `Step ${formatIndex(trace.failedStep)}${event >= 0 ? ` · Event ${formatIndex(event)}` : ""}` : "";
   const attempts = (trace.attempts ?? []).map((attempt) => `<li class="attempt" data-recovery="${attempt.recovery}">
     <div class="attempt-header"><strong>${attempt.recovery ? "Recovery release" : `Step ${formatIndex(attempt.step)}`}</strong><span>${attempt.accepted}/${attempt.events.length} accepted</span></div>
     <ul class="attempt-events">${attempt.events.map((event, index) => `<li class="attempt-event" data-accepted="${index < attempt.accepted}">
@@ -460,8 +504,7 @@ $("#run-button").addEventListener("click", () => {
   trace = null;
   setTab("trace");
   setControls();
-  const activeFault = selectedBatch() ? fault : { mode: "none" };
-  worker.postMessage({ type: "run", id: activeRun, payload: { steps, fault: activeFault } });
+  worker.postMessage({ type: "run", id: activeRun, payload: { steps, fault: activeFault() } });
 });
 
 function importStep(raw, index) {
@@ -512,7 +555,7 @@ $("#scenario-file").addEventListener("change", async (event) => {
   }
 });
 $("#export-button").addEventListener("click", () => {
-  const scenario = { version: 1, steps, fault };
+  const scenario = { version: 1, steps, fault: activeFault() };
   const makeBlob = (space) => new Blob([JSON.stringify(scenario, null, space) + "\n"], { type: "application/json" });
   let blob = makeBlob(2);
   if (blob.size > maxScenarioBytes) blob = makeBlob(0);

@@ -162,6 +162,21 @@ h1 { margin: 2px 0 0; font-size: 29px; font-weight: 730; line-height: 1.14; lett
 .board-footer { min-height: 33px; border-top: 1px solid #e4ede8; font-size: 11px; color: var(--muted); }
 .board-footer .mono { color: #355a50; }
 .status-message { margin-bottom: 10px; border: 1px solid #edc5b9; border-radius: 5px; background: #fbefe9; color: #853b27; padding: 9px 10px; font-size: 12px; overflow-wrap: anywhere; }
+.timeline { padding: 14px 0 10px; border-bottom: 1px solid var(--line); min-width: 0; }
+.timeline-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 12px; color: var(--muted); font-size: 11px; }
+.timeline-track { display: grid; position: relative; grid-auto-flow: column; grid-auto-columns: minmax(72px, 1fr); gap: 3px; margin-top: 7px; overflow-x: auto; scrollbar-width: thin; }
+.timeline-step { display: grid; justify-items: center; gap: 6px; border: 0; border-top: 3px solid currentColor; padding: 7px 3px; color: var(--green); background: transparent; font-size: 12px; font-weight: 650; }
+.timeline-step[data-kind="key"], .timeline-step[data-kind="text"] { color: #515a99; }
+.timeline-step[data-kind="mouse"] { color: #98613a; }
+.timeline-step[data-kind="pause"] { color: #5c686e; border-top-style: dashed; }
+.timeline-step[data-kind="scroll"] { color: var(--blue); }
+.timeline-step[data-state="skipped"] { color: #606f6b; border-color: #bbc8c4; border-top-style: dotted; }
+.timeline-step[data-state="interrupted"] { color: var(--error); background: var(--orange-light); }
+.timeline-step:hover, .timeline-step:focus-visible { background: var(--green-light); outline-offset: -2px; }
+.timeline-track[inert] { opacity: .6; }
+.timeline-step > span { display: flex; gap: 4px; align-items: center; }
+.timeline-step .icon { width: 14px; height: 14px; flex-basis: 14px; }
+.timeline-step .mono { font-size: 11px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .view-panel { padding-top: 13px; }
 .requirements h3 { margin-bottom: 6px; }
 .requirement-list { display: flex; flex-wrap: wrap; gap: 5px; padding: 0; margin: 0; list-style: none; }

@@ -164,17 +164,19 @@ space.
 | Platform | Default | Alternatives |
 | --- | --- | --- |
 | Windows | `MouseInjectionAuto` → `InjectMouseInput` if available, else `SendInput` | `WithMouseSendInput()`, `WithMouseInjectMouseInput()` |
-| macOS | CoreGraphics `CGEvent` | (only one) |
+| macOS | CoreGraphics `CGEvent` | No other platform backend |
 | Linux | `/dev/uinput` | `WithMouseXDGPortal()` for Wayland |
+| External HID (all three) | Never selected by Auto | `OpenHID(port)` for both devices |
 
-Symmetric Options exist for keyboard.
+The platform backends have corresponding keyboard options.
 
-| Operation | Windows | macOS | Linux uinput | Linux portal |
-| --- | --- | --- | --- | --- |
-| Relative move and buttons | Yes | Yes | Yes | Pointer grant |
-| Absolute move | Yes | Yes | X11 display | Selected monitor |
-| Unicode text | Yes | Yes | Unavailable | Unavailable |
-| Listen | Hooks / Raw Input | CGEventTap | evdev | evdev with device access |
+| Operation | Windows | macOS | Linux uinput | Linux portal | HID companion |
+| --- | --- | --- | --- | --- | --- |
+| Relative move and buttons | Yes | Yes | Yes | Pointer grant | Yes |
+| Absolute move | Yes | Yes | X11 display | Selected monitor | No |
+| Key input | Yes | Yes | Yes | Keyboard grant | Mapped keys |
+| Unicode text | Yes | Yes | Unavailable | Unavailable | No |
+| Listen | Hooks / Raw Input | CGEventTap | evdev | evdev with device access | No |
 
 `client.Capabilities(ctx)` reports what the current client is configured to
 support. Desktop permissions, device access, and the active session can
@@ -192,6 +194,38 @@ makc.WithMouseMotion(makc.MouseMotionVirtualDesk)
 // Tag injected events so listeners can identify your own input.
 makc.WithInputTag(0xCAFE)
 ```
+
+### External USB HID companion (experimental)
+
+For an authorized test rig, accessible workstation or KVM, use a board
+that implements the [firmware contract](docs/hid-firmware.md). The
+[makc-hid-firmware](https://github.com/aiwaki/makc-hid-firmware) repository
+contains the Raspberry Pi Pico (RP2040) reference implementation, wiring
+and build instructions. Hold the board's local enable switch and open
+its serial port, not a keyboard or mouse device node.
+
+```go
+func move(ctx context.Context, port string) error {
+    c, err := makc.OpenHIDContext(ctx, port) // e.g. COM10 or /dev/ttyACM0
+    if err != nil {
+        return err
+    }
+    err = c.Mouse.MoveBy(ctx, 1, 0)
+    return errors.Join(err, c.Close())
+}
+```
+
+The client owns both devices. The `hid` backend values are diagnostic only;
+passing either to `Open` returns `ErrUnsupported`. No OS fallback is attempted.
+Use relative counts, five buttons, whole wheel detents and mapped virtual
+keys. Each axis and detent count must fit a signed 16-bit integer
+(`ErrHIDRange`). There are no screen, cursor, speed or input-state queries.
+
+An ACK confirms a USB transfer, not what the focused application did.
+Always close the client. If a reply is lost, the input may already have
+executed. On `ErrHIDDisconnected`, check the target, re-arm the board and
+open a new client. Never replay the failed event automatically. Physical
+hardware qualification is pending.
 
 ---
 
@@ -259,6 +293,38 @@ profile := makc.BalancedInputProfile(42) // seed
 client.Keyboard.TypeTextWithProfile(ctx, "hello", profile.Typing)
 ```
 
+### Checking a target before sending anything
+
+```go
+builder := makc.Sequence().
+    MoveBy(24, 8).
+    Click(makc.ButtonLeft).
+    Wait(200 * time.Millisecond).
+    Type("Hello").Name("message")
+seq := builder.Build()
+check, err := seq.Preflight(makc.TargetHID)
+for _, issue := range check.Issues {
+    fmt.Println(builder.StepName(issue.StepIndex), issue)
+}
+// err wraps ErrUnsupported: the companion cannot type Unicode text.
+// No backend was opened. Neither the move nor the click was sent.
+```
+
+Use `TargetWindows`, `TargetMacOS`, `TargetLinuxUInput`, `TargetLinuxX11`
+(uinput with X11 absolute moves), `TargetLinuxPortal`, `TargetLinuxPortalMonitor`,
+`TargetHID` or `TargetTest` on any host. With an open client,
+`client.Preflight(ctx, seq)` checks the configured devices instead.
+`client.RunChecked(ctx, seq)` refuses the entire sequence on a known
+incompatibility. It **sends real input** on a real client if the check passes.
+Neither check guarantees permissions, focus, delivery or atomic execution.
+
+Use `Include(seq)` or `Repeat(n, seq)` to reuse steps, and `Hold(key, seq)`
+or `HoldButton(button, seq)` for paired presses and releases. Keep the
+builder to look up step labels locally. For dynamic input, `BuildChecked()`
+returns a validation error or `ErrSequenceLimit`. The expanded builder is
+limited to 65,536 steps, 262,144 events and 16 MiB of text. On overflow
+`Build()` returns an invalid sequence, never a partial one.
+
 ### Testing without a desktop
 
 Use `NewTestClient` instead of `Open` in tests. It uses the same execution,
@@ -283,7 +349,31 @@ fmt.Println(recorder.Batches()[1].Batch.Keyboard[0].State) // up
 The recorder includes each attempted batch, its confirmed event count, and any
 error. `Keyboard.Down` and `Mouse.Down` report in-memory state, so a failed
 release leaves the control held. Device listening and display information are
-unsupported. Programmed pauses still apply during execution.
+unsupported. Programmed pauses still apply unless you choose virtual time:
+
+```go
+client, recorder := makc.NewTestClientWithOptions(makc.WithVirtualTime())
+defer client.Close()
+body := makc.Sequence().MoveBy(10, 0).Wait(time.Hour).Build()
+seq := makc.Sequence().HoldButton(makc.ButtonLeft, body).Build()
+recorder.CancelAfter(50 * time.Millisecond)
+report, err := client.RunWithReport(ctx, seq)
+// errors.Is(err, context.Canceled) == true
+// report.VirtualElapsed == 50*time.Millisecond; report.RecoveryReleases == 1
+```
+
+`CancelAfter` and `TimeoutAfter` apply once to the next input operation.
+Callbacks and real context deadlines still use wall time. Use
+`makc.WithTestSend(send)` to combine virtual time with partial sends.
+
+`RunWithReport` executes like `Run`, not `RunChecked`. It counts completed
+steps and confirmed logical events, separates recovery attempts from
+confirmed releases, and reports wall time and programmed pauses. A failure
+index of -1 means no specific step or event could be identified. Event
+indices include inline pauses. `DeliveryUncertain` flags ambiguous results;
+`RemainingHolds` describes possible holds from this run, not measured OS
+state. The report excludes text payloads. The **test recorder** retains
+the supplied events, including text, so use synthetic data.
 
 ---
 
@@ -292,11 +382,13 @@ unsupported. Programmed pauses still apply during execution.
 Common entry points:
 
 - `makc.Open(opts...)` / `makc.OpenContext(ctx, opts...)` → `*Client`
+- `makc.OpenHID(port)` / `makc.OpenHIDContext(ctx, port)` for a dedicated companion
 - `Client.Mouse.{Move, MoveTo, MoveBy, Click, DoubleClick, Wheel, HWheel, Drag, Position, State, SystemSpeed, Inject}`
 - `Client.Keyboard.{Tap, TapWithHold, Combo, TypeText, ScanTap, State, Inject}`
 - `Client.Listen(ctx, opts)` → `*Listener` with `Events`, `Stats`, `Wait`, `Close`
 - `Client.Run(ctx, sequence)` / `Client.RunSteps(ctx, steps...)`
 - `InputSequence.Validate()` / `InputSequence.DryRun()` for offline checks
+- `makc.Sequence()`, `InputSequence.Preflight(target)`, `Client.RunChecked` and `Client.RunWithReport`
 - `makc.NewTestClient(send)` for headless execution tests and batch recording
 - `Client.Capabilities(ctx)` / `Client.RuntimeInfo(ctx)` for diagnostics
 
@@ -328,6 +420,27 @@ go run ./examples/sequence -text "hi"
 ```
 
 ---
+
+## Scenario files
+
+The [scenario package](scenario/) reads [JSON v1](scenario/v1.schema.json)
+from the [Playground](https://aiwaki.github.io/makc/). Run these commands
+from the repository root, or install the CLI with
+`go install github.com/aiwaki/makc/cmd/makc@latest`.
+
+```sh
+go run ./cmd/makc inspect -target windows scenario/testdata/playground.json
+go run ./cmd/makc simulate -json scenario/testdata/playground.json
+go run ./cmd/makc doctor
+```
+
+All three commands are offline. Use `-` for stdin. Inspection handles
+1 MiB or 1,024 steps without waiting. Simulation uses a headless client
+with virtual time and enforces 64 KiB, 64 steps and 15 seconds of pauses
+in total. Both cap each pause at 5 seconds. The example deliberately
+interrupts a click, accepts three events and releases the held button.
+This is a successful simulation, not a system delivery test. Human-readable
+positions start at 1; JSON positions start at 0.
 
 ## Diagnostics
 

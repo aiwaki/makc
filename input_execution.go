@@ -10,16 +10,19 @@ import (
 // batchError records a confirmed prefix and an optional unacknowledged Down
 // immediately after it, which may still require a matching Up on cleanup.
 type batchError struct {
-	confirmed    int
-	possibleDown bool
-	err          error
+	confirmed     int
+	possibleDown  bool
+	uncertain     bool
+	unknownPrefix bool // Backend exposes no progress count on failure.
+	rejectedAt    int  // Event offset for a translation failure before sending.
+	err           error
 }
 
 func (e *batchError) Error() string { return e.err.Error() }
 func (e *batchError) Unwrap() error { return e.err }
 
 func batchProgress(confirmed int, err error) error {
-	if err == nil || confirmed == 0 {
+	if err == nil {
 		return err
 	}
 	return &batchError{confirmed: confirmed, err: err}
@@ -42,13 +45,62 @@ func (c *Client) withInput(ctx context.Context, run func(context.Context) error)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if b, ok := c.backend.(*testInputBackend); ok && b.clock != nil {
+		if err := b.clock.begin(); err != nil {
+			return err
+		}
+	}
 	return run(ctx)
+}
+
+func (c *Client) pauseInput(ctx context.Context, duration time.Duration) error {
+	if b, ok := c.backend.(*testInputBackend); ok && b.clock != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return b.clock.advance(duration)
+	}
+	var lost <-chan struct{}
+	if b, ok := c.backend.(*hidBackend); ok {
+		lost = b.link.Done()
+	}
+	return sleepUntil(ctx, duration, lost)
+}
+
+// Raw Inject has no sequence cleanup. On HID, a cancellation that skips a
+// requested release must stop lease renewal, even across a pause. Unpaired
+// presses and cancellations after the last release stay caller-managed.
+func sendRawBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,
+	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error,
+	control func(T) (inputControl, State, bool)) error {
+	b, hid := c.backend.(*hidBackend)
+	if !hid {
+		return sendBatches(ctx, c, events, validate, pause, inject, nil, nil)
+	}
+	confirmedUps := 0
+	err := sendBatches(ctx, c, events, validate, pause, inject, func(event T) {
+		if _, state, ok := control(event); ok && state == Up {
+			confirmedUps++
+		}
+	}, nil)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		for _, event := range events {
+			if _, state, ok := control(event); ok && state == Up {
+				if confirmedUps == 0 {
+					return b.recoveryResult(Up, err)
+				}
+				confirmedUps--
+			}
+		}
+	}
+	return err
 }
 
 // sendBatches passes consecutive events directly to the backend and reports
 // their confirmed prefix before handling pauses or propagating errors.
-func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
-	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error, confirm func(T)) error {
+func sendBatches[T any](ctx context.Context, c *Client, events []T, validate func(T) error,
+	pause func(T) (time.Duration, bool), inject func(context.Context, []T) error, confirm func(T), trace *executionTrace) error {
+	start := 0
 	send := func(batch []T) error {
 		if err := ctx.Err(); err != nil || len(batch) == 0 {
 			return err
@@ -56,16 +108,30 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 		err := inject(ctx, batch)
 		if confirm != nil {
 			n := len(batch)
+			possibleDown := false
 			if err != nil {
 				n = 0
 				var partial *batchError
 				if errors.As(err, &partial) {
-					n = partial.confirmed
-					if partial.possibleDown {
-						n++
+					n = min(max(0, partial.confirmed), len(batch))
+					possibleDown = partial.possibleDown
+					if trace != nil {
+						trace.DeliveryUncertain = trace.DeliveryUncertain || partial.uncertain || possibleDown
+						if partial.unknownPrefix {
+							for _, e := range batch {
+								trace.possiblePress(e)
+							}
+						} else if n < len(batch) {
+							trace.FailedEvent = start + max(n, partial.rejectedAt)
+						}
 					}
-					n = min(n, len(batch))
 				}
+			}
+			if trace != nil {
+				trace.ConfirmedEvents += n
+			}
+			if possibleDown && n < len(batch) {
+				n++
 			}
 			for _, event := range batch[:n] {
 				confirm(event)
@@ -73,7 +139,6 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 		}
 		return err
 	}
-	start := 0
 	for i, event := range events {
 		if validate != nil {
 			if err := validate(event); err != nil {
@@ -84,7 +149,10 @@ func sendBatches[T any](ctx context.Context, events []T, validate func(T) error,
 			if err := send(events[start:i]); err != nil {
 				return err
 			}
-			if err := sleepContext(ctx, duration); err != nil {
+			if err := c.pauseInput(ctx, duration); err != nil {
+				if trace != nil {
+					trace.FailedEvent = i
+				}
 				return err
 			}
 			start = i + 1
@@ -125,9 +193,18 @@ func keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
 }
 
 type inputHolds struct {
-	up    map[inputControl]int
-	held  map[inputControl]int
-	order []inputControl
+	trace       *executionTrace
+	physicalKey func(Key) Key
+	up          map[inputControl]int
+	held        map[inputControl]int
+	order       []inputControl
+}
+
+func (h *inputHolds) keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
+	if h.physicalKey != nil && event.Kind == KeyboardEventKey {
+		event.Key = h.physicalKey(event.Key)
+	}
+	return keyboardControl(event)
 }
 
 func (h *inputHolds) expect(control inputControl, state State, ok bool) {
@@ -142,6 +219,9 @@ func (h *inputHolds) expect(control inputControl, state State, ok bool) {
 func (h *inputHolds) confirm(control inputControl, state State, ok bool) {
 	if !ok {
 		return
+	}
+	if h.trace != nil {
+		h.trace.observe(control, state)
 	}
 	if state == Up {
 		if h.up[control] > 0 {
@@ -180,6 +260,9 @@ func (h *inputHolds) release(ctx context.Context, backend systemBackend) error {
 			err = backend.InjectKeyboard(ctx, []KeyboardEvent{ScanCodeEvent(control.scan, Up, control.extended)})
 		default:
 			err = backend.SetKey(ctx, control.key, Up)
+		}
+		if h.trace != nil {
+			h.trace.recovery(control, err)
 		}
 		result = joinError(result, err)
 	}

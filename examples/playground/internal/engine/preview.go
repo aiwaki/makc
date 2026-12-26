@@ -42,7 +42,7 @@ func PreparePreview(steps []Step) ([]PreviewEvent, error) {
 			case makc.MouseEventHWheel:
 				event.Kind, event.Name, event.Delta = "scroll", "horizontal", mouse.Delta
 			default:
-				return nil, &Problem{i, "Unsupported mouse event in native preview."}
+				return nil, &Problem{Step: i, Message: "Unsupported mouse event in native preview."}
 			}
 			events = append(events, event)
 		}
@@ -58,7 +58,7 @@ func PreparePreview(steps []Step) ([]PreviewEvent, error) {
 			case makc.KeyboardEventText:
 				event.Kind, event.Name = "text", key.Text
 			default:
-				return nil, &Problem{i, "Unsupported keyboard event in native preview."}
+				return nil, &Problem{Step: i, Message: "Unsupported keyboard event in native preview."}
 			}
 			events = append(events, event)
 		}

@@ -119,12 +119,24 @@ func (m *Mouse) DoubleClick(ctx context.Context, button MouseButton, hold, inter
 
 // Wheel injects vertical wheel movement in detents.
 func (m *Mouse) Wheel(ctx context.Context, detents int) error {
-	return m.Inject(ctx, MouseWheelEvent(detents*WheelDelta))
+	return m.wheel(ctx, detents, MouseWheelEvent)
 }
 
 // HWheel injects horizontal wheel movement in detents.
 func (m *Mouse) HWheel(ctx context.Context, detents int) error {
-	return m.Inject(ctx, MouseHWheelEvent(detents*WheelDelta))
+	return m.wheel(ctx, detents, MouseHWheelEvent)
+}
+
+func (m *Mouse) wheel(ctx context.Context, detents int, event func(int) MouseEvent) error {
+	// Check before multiplication: an overflowing int could look like a
+	// valid, small delta by the time the HID adapter sees the raw event.
+	if m.InjectionBackend() == MouseInjectionHID && !hidInt16(detents) {
+		if err := m.client.ensureReady(ctx); err != nil {
+			return err
+		}
+		return ErrHIDRange
+	}
+	return m.Inject(ctx, event(detents*WheelDelta))
 }
 
 // Inject sends mouse events. Consecutive non-pause events are sent as one
@@ -139,7 +151,7 @@ func (m *Mouse) Inject(ctx context.Context, events ...MouseEvent) error {
 }
 
 func (m *Mouse) inject(ctx context.Context, events []MouseEvent) error {
-	return sendBatches(ctx, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, nil)
+	return sendRawBatches(ctx, m.client, events, validateMouseEvent, mousePause, m.client.backend.InjectMouse, mouseControl)
 }
 
 func (m *Mouse) runPaired(ctx context.Context, events ...MouseEvent) error {
@@ -228,16 +240,19 @@ func validateMouseEvent(event MouseEvent) error {
 }
 
 func sleepContext(ctx context.Context, duration time.Duration) error {
+	return sleepUntil(ctx, duration, nil)
+}
+
+func sleepUntil(ctx context.Context, duration time.Duration, lost <-chan struct{}) error {
 	if duration <= 0 {
-		return nil
-	}
-	if ctx == nil {
-		time.Sleep(duration)
 		return nil
 	}
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
+	ctx = contextOrBackground(ctx)
 	select {
+	case <-lost:
+		return ErrHIDDisconnected
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:

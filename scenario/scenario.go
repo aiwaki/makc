@@ -1,4 +1,4 @@
-package engine
+package scenario
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"github.com/aiwaki/makc"
 )
 
+// Step is one JSON v1 operation. Pointer fields distinguish a missing number from zero.
 type Step struct {
 	Kind     string `json:"kind"`
 	Action   string `json:"action,omitempty"`
@@ -23,6 +24,7 @@ type Step struct {
 	Axis     string `json:"axis,omitempty"`
 }
 
+// Problem locates a diagnostic. Step is zero-based, or -1 for a document error.
 type Problem struct {
 	Step    int    `json:"step"`
 	Message string `json:"message"`
@@ -30,7 +32,11 @@ type Problem struct {
 
 func (p *Problem) Error() string { return p.Message }
 
+// DescribeError extracts a location from a decoder or compiler error.
 func DescribeError(err error) *Problem {
+	if err == nil {
+		return nil
+	}
 	var problem *Problem
 	if errors.As(err, &problem) {
 		return problem
@@ -46,23 +52,27 @@ func DescribeError(err error) *Problem {
 	return &Problem{Step: -1, Message: err.Error()}
 }
 
+// PathPoint is a logical pointer position; step -1 is the assumed origin.
 type PathPoint struct {
 	X    int `json:"x"`
 	Y    int `json:"y"`
 	Step int `json:"step"`
 }
 
+// BatchLocation maps a logical input batch to its source step.
 type BatchLocation struct {
 	Step  int `json:"step"`
 	Count int `json:"count"`
 }
 
+// Inspection is an offline plan, without the original text payloads.
 type Inspection struct {
 	Plan    makc.SequencePlan `json:"plan"`
 	Path    []PathPoint       `json:"path"`
 	Batches []BatchLocation   `json:"batches"`
 }
 
+// Inspect checks the replay limits without executing the scenario.
 func Inspect(steps []Step) (Inspection, error) {
 	_, inspection, err := Compile(steps)
 	return inspection, err
@@ -72,6 +82,18 @@ func Inspect(steps []Step) (Inspection, error) {
 func InspectAnalysis(steps []Step) (Inspection, error) {
 	_, inspection, err := compile(steps, analysisLimits)
 	return inspection, err
+}
+
+// PreflightAnalysis checks a larger offline plan against a target. If
+// compilation succeeds the inspection is available even for unsupported
+// targets. No executable sequence is returned by the analysis profile.
+func PreflightAnalysis(steps []Step, target makc.Target) (Inspection, makc.PreflightReport, error) {
+	seq, inspection, err := compile(steps, analysisLimits)
+	if err != nil {
+		return Inspection{}, makc.PreflightReport{}, err
+	}
+	report, err := seq.Preflight(target)
+	return inspection, report, err
 }
 
 // Compile validates the scenario and freezes the sequence used by the planner.
@@ -131,11 +153,12 @@ func compileStep(step Step) (makc.InputStep, error) {
 	case "mouse":
 		button, err := makc.ParseMouseButton(step.Button)
 		if err != nil {
-			return makc.InputStep{}, err
+			return makc.InputStep{}, errors.New("Unknown mouse button.")
 		}
 		switch step.Action {
 		case "click":
-			return makc.ClickStep(button, makc.InstantClick), nil
+			// A v1 click is always one down/up pair, regardless of app defaults.
+			return makc.ClickStep(button, makc.ClickWithHold(0)), nil
 		case "down":
 			return makc.MouseStep(makc.MouseButtonEvent(button, makc.Down)), nil
 		case "up":
@@ -145,7 +168,7 @@ func compileStep(step Step) (makc.InputStep, error) {
 	case "key":
 		key, err := makc.ParseKey(step.Key)
 		if err != nil {
-			return makc.InputStep{}, err
+			return makc.InputStep{}, errors.New("Unknown key.")
 		}
 		switch step.Action {
 		case "tap":
@@ -157,7 +180,7 @@ func compileStep(step Step) (makc.InputStep, error) {
 		}
 		return makc.InputStep{}, errors.New("Choose tap, press, or release.")
 	case "text":
-		if count := utf8.RuneCountInString(step.Text); count == 0 || count > 256 {
+		if count := utf8.RuneCountInString(step.Text); !utf8.ValidString(step.Text) || count == 0 || count > 256 {
 			return makc.InputStep{}, errors.New("Text must contain 1 to 256 characters.")
 		}
 		return makc.KeyboardStep(makc.TextEvent(step.Text)), nil
@@ -173,7 +196,7 @@ func compileStep(step Step) (makc.InputStep, error) {
 		}
 		return makc.InputStep{}, errors.New("Choose vertical or horizontal scroll.")
 	default:
-		return makc.InputStep{}, fmt.Errorf("Unknown step type %q.", step.Kind)
+		return makc.InputStep{}, errors.New("Unknown step type.")
 	}
 }
 

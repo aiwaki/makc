@@ -6,13 +6,66 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
-## [0.4.0] - Unreleased
+## Unreleased (Playground branch only)
 
 - Added `ListenOptions.ScrubInjectedFlags` to clear Win32 `LLMHF_INJECTED`,
   `LLMHF_LOWER_IL_INJECTED`, `LLKHF_INJECTED`, and
   `LLKHF_LOWER_IL_INJECTED` bits from low-level hook payloads before they are
   passed to the next hook. The original flags remain visible on the emitted
   `InputEvent`.
+
+## [0.7.0] - 2026-12-26
+
+- Added the [scenario](scenario/) package and [JSON v1 schema](scenario/v1.schema.json)
+  for offline analysis, compilation and headless simulation. The decoder
+  rejects ambiguous duplicate fields, unexpected step properties and invalid
+  Unicode. Analysis and replay have separate resource limits.
+- Added `makc inspect` with optional target checking, `makc simulate` with
+  virtual time and `makc doctor` for offline environment diagnostics.
+- Added fuzz tests for the document reader and a shared Playground example.
+  The Go library still requires only Go 1.23. Playground and the MCP tools
+  have independent release cycles.
+
+**Verification limits:** HID remains experimental and untested on physical
+hardware. Live Wayland has not been tested end to end.
+
+## [0.6.0] - 2026-12-26
+
+- Added offline `InputSequence.Preflight` and open-client `Client.Preflight`.
+  `RunChecked` rejects known backend incompatibilities before the first send.
+- Added `RunWithReport` with zero-based failure locations, logical event
+  counts, timing, uncertain delivery, recovery and possible remaining holds.
+  Reports exclude text payloads. The original error chain remains available.
+- Added a bounded `Sequence` builder with reusable steps, paired holds,
+  repeats and local names. Added virtual time, one-shot cancellation and
+  timeouts to the headless test client. Existing waits stay real by default.
+- Fixed paired cleanup for generic and left modifier aliases on macOS and
+  Linux. Added HID reply fuzzing and sequence allocation benchmarks.
+
+**Verification limits:** HID remains experimental and has not been tested
+on physical hardware. Live Wayland has not been tested end to end.
+
+## [0.5.0] - 2026-12-26
+
+- Added experimental `OpenHID` and `OpenHIDContext` for explicitly enabled
+  serial/USB CDC companions on Windows, macOS and Linux. Auto selection and
+  existing platform clients are unchanged.
+- Added `MouseInjectionHID` and `KeyboardInjectionHID` diagnostics, mapped
+  key input, five mouse buttons, signed relative moves and whole wheel
+  detents. Unsupported mappings and range errors fail before the batch.
+- Added acknowledged commands, bounded exchanges and a lease that requires
+  autonomous release on the board. An ambiguous transfer ends the session
+  without retrying input. See the [firmware contract](docs/hid-firmware.md).
+
+**HID verification:** The HID backend is experimental. The Go client and
+reference firmware were tested together over a pseudoterminal, not on
+physical hardware.
+
+**Wayland verification:** This release was not tested end to end in a live
+Wayland desktop session.
+
+## [0.4.0] - 2026-12-03
+
 - Added offline `InputSequence.Validate()` and `DryRun()` with step counts,
   programmed pauses, backend requirements, and warnings about unpaired input.
 - `Run` checks every step before sending any input. Validation errors include
@@ -25,6 +78,9 @@ for tagged releases.
 - Added `NewTestClient` for headless tests of partial sends, cancellation, and
   release behavior. It records attempted batches and tracks confirmed input
   state in memory without sending real input.
+
+**Wayland verification:** This release has not been tested end to end in a live
+Wayland desktop session.
 
 ## [0.3.1] - 2026-12-03
 

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,10 +12,7 @@ func TestReadDocumentKeepsFaultSeparateFromNativePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fault Fault
-	if err := json.Unmarshal(document.Fault, &fault); err != nil {
-		t.Fatal(err)
-	}
+	fault := document.SimulationFault()
 	if fault != (Fault{Mode: "partial", Step: 0, Accepted: 1}) {
 		t.Fatalf("fault = %+v", fault)
 	}
