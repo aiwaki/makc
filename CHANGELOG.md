@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.8.0] - 2026-12-26
+
+- Added `Client.RegisterHotkey` for non-exclusive global shortcuts and
+  `Client.WithEmergencyStop` for cooperative cancellation. Listener loss
+  and reported dropped events cancel the guard. These APIs require a
+  keyboard listener and do not suppress key events.
+- Added `scenario.RecordPointer` to turn explicit application-local samples
+  into bounded, paired JSON v1 gestures for review and replay. No global
+  capture or keyboard recording is started.
+
+**Verification limits:** HID remains experimental and untested on physical
+hardware. Live Wayland has not been tested end to end.
+
 ## [0.7.0] - 2026-12-26
 
 - Added the [scenario](scenario/) package and [JSON v1 schema](scenario/v1.schema.json)
