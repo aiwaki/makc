@@ -10,7 +10,7 @@ module neither bundles nor flashes firmware.
 
 | Controller | Companion | Result |
 | --- | --- | --- |
-| makc 0.5.0 (planned) | Reference RP2040, wire 1.0, flags 0x003f | Protocol tested in software; physical USB pending |
+| makc 0.5.0 | [Reference RP2040 firmware](https://github.com/aiwaki/makc-hid-firmware/tree/8a1b3f59edb7bc7c0921ad2e71d202ae65407b0b), wire 1.0, flags 0x003f | Protocol tested in software; physical USB pending |
 | Wire 1.0 client | 1.x, all six required flags and unchanged v1 frames | Negotiate; ignore extra flags |
 | Wire 1.0 client | Other major or missing flag | Refuse before input, wrapping `ErrUnsupported` |
 | Wire 1.0 client | Disarmed board or no valid VERSION | Fail open operation; never fall back to OS input |

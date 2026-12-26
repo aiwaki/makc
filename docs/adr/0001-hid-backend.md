@@ -1,6 +1,7 @@
 # ADR 0001: Explicit, leased USB HID companion
 
-**Status:** Proposed for 0.5.0. Protocol 1.0; hardware qualification pending.
+**Status:** Implemented as an experimental backend in 0.5.0. Protocol 1.0;
+hardware qualification pending.
 
 ## Context and goals
 
