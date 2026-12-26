@@ -88,6 +88,7 @@ func TestInspectHasNoExecutionOption(t *testing.T) {
 		t.Fatal("unexpected execution option")
 	}
 }
+
 func TestHeadlessCommands(t *testing.T) {
 	t.Setenv("DISPLAY", "private-display-address")
 	for _, tt := range []struct {
