@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-26
 
 - Added experimental `OpenHID` and `OpenHIDContext` for explicitly enabled
   serial/USB CDC companions on Windows, macOS and Linux. Auto selection and
@@ -18,7 +18,12 @@ for tagged releases.
   autonomous release on the board. An ambiguous transfer ends the session
   without retrying input. See the [firmware contract](docs/hid-firmware.md).
 
-**Verification:** Physical HID hardware and live Wayland remain unverified.
+**HID verification:** The HID backend is experimental. The Go client and
+reference firmware were tested together over a pseudoterminal, not on
+physical hardware.
+
+**Wayland verification:** This release was not tested end to end in a live
+Wayland desktop session.
 
 ## [0.4.0] - 2026-12-03
 
