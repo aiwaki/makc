@@ -33,7 +33,7 @@ type smokeReport struct {
 	Result        string
 }
 
-var report = smokeReport{Version: "0.1.0-preview.2", Stage: "startup", Result: "FAIL"}
+var report = smokeReport{Version: desktopVersion, Stage: "startup", Result: "FAIL"}
 var mode string
 
 // Only the opt-in, standalone test binary gets this entry point. Never run

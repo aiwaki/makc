@@ -17,8 +17,9 @@ interactive session.
 
 Desktop MCP uses `makc-desktop-mcp-vX.Y.Z-preview.N` for previews and
 `makc-desktop-mcp-vX.Y.Z` for stable versions. Both paths build four
-archives and only create a **draft** after checking the version, release
-notes and SHA-256 files. Only preview drafts are marked as prereleases.
+archives and a separate Windows x64 smoke kit. They only create a **draft**
+after checking the version, release notes, SHA-256 files and the copy of the
+x64 ZIP in the kit. Only preview drafts are marked as prereleases.
 Neither path publishes the draft or changes the latest library release.
 See [desktop release notes](DESKTOP_RELEASE_NOTES.md).
 
@@ -47,6 +48,14 @@ protocol version before opening its stdio session, without attaching to
 a window or requesting permissions. Starting with `0.1.0-preview.3`, the
 macOS server requires observer protocol 3. Replace both executables
 when upgrading.
+
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.4).
+Run `./makc-desktop-mcp --check-install` on macOS or
+`.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
+are accepted in this mode. Exit code 0 and a JSON object with `version`,
+`os`, `binary_arch` and `observer_protocol` mean the bundled helper
+answered the protocol probe. This does not verify permissions, focus,
+live actions or the host CPU under emulation.
 
 To build and smoke-test the preview from a checkout (Swift and Go 1.25+):
 
@@ -166,6 +175,8 @@ helper rechecks the process, window, focus, bounds, and accessibility
 tree. It invokes only that button through macOS Accessibility, without
 moving the pointer or posting a global mouse event.
 
+Every action receipt includes `next_tool: "makc_observe"` because the
+snapshot has been consumed. The server never retries an action itself.
 `accepted` means the accessibility API accepted the action, not that the
 application completed it. Observe again to verify the result. If the
 outcome is unknown or the request times out, observe before doing anything
@@ -436,8 +447,8 @@ go -C examples/playground/mcp test -run '^TestWindows(Owned)?StockDialog$' -coun
 
 ### Standalone Windows x64 check
 
-The [offline smoke kit](WINDOWS_SMOKE.md) is pinned to the published
-`0.1.0-preview.2` server and helper. Its Windows Forms fixture is a test
+The [offline smoke kit](WINDOWS_SMOKE.md) embeds the Windows x64 server
+and helper ZIP from the same release. Its Windows Forms fixture is a test
 application, not proof of compatibility with an arbitrary editor. It
 needs neither the Go toolchain nor a remote session on the target PC.
 The separate smoke-kit workflow checks startup and rejection of a
@@ -445,15 +456,16 @@ modified ZIP. It does **not** operate the desktop or publish a release.
 
 Maintainers can build the kit with Go and Bash after compiling the test
 fixture from this checkout with `build-windows-observer.ps1`. The packaging
-script downloads the exact release ZIP, or accepts it as a second argument
-for an offline build. Both paths enforce the same pinned digest.
+script takes the tested Windows x64 ZIP and its expected SHA-256 digest.
+Use a digest from a trusted release or build. Both the archive digest
+and the fixture digest are compiled into the standalone test program.
 
 ```sh
-bash examples/playground/package-windows-smoke.sh dist/native/makc-observe-test.exe
+bash examples/playground/package-windows-smoke.sh dist/native/makc-observe-test.exe \
+  dist/makc-desktop-mcp-windows-amd64.zip "$EXPECTED_SHA256"
 ```
 
-The ZIP and SHA-256 file are in `dist/`. For a new candidate, update
-the version and artifact digest together and rerun the live check.
+The ZIP and SHA-256 file are in `dist/`. Rerun the live check for each candidate.
 A preview report does not qualify a later archive.
 
 ### Connect a Mac client to a Parallels guest

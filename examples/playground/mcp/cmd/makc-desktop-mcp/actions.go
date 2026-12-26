@@ -80,6 +80,7 @@ type nativeAction struct {
 type actionReceipt struct {
 	Outcome  string   `json:"outcome"`
 	Position *float64 `json:"position,omitempty"`
+	NextTool string   `json:"next_tool" jsonschema:"Observe again before another action. Never automatically repeat an ambiguous dispatch."`
 }
 
 type actionDispatch func(context.Context, string, []byte) ([]byte, error)
@@ -272,13 +273,15 @@ func (s *observations) runAction(ctx context.Context, dispatch actionDispatch, o
 	if summary == "" {
 		return nil, actionReceipt{}, errors.New("invalid native action outcome; observe again before taking another action")
 	}
+	// Dispatch consumes the snapshot regardless of what the helper reports.
+	receipt.NextTool = "makc_observe"
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: summary}}}, receipt, nil
 }
 
 func actionSummary(kind actionKind, outcome string) string {
 	switch {
 	case outcome == "unknown":
-		return "The action outcome is unknown. Observe again before taking another action."
+		return "The action may already have happened. Do not retry automatically. Call makc_observe to check the window."
 	case kind == actionPress && outcome == "accepted":
 		return "Accessibility accepted the press. Observe again to verify its effect."
 	case kind == actionSetText && outcome == "unverified":

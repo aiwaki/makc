@@ -1,12 +1,13 @@
 # Desktop MCP Windows x64 smoke test
 
-This kit exercises the published **0.1.0-preview.2** server and helper on
+This kit exercises the server and helper ZIP from the same release on
 an unlocked Windows 11 x64 desktop with English system dialogs. It uses
 a disposable Windows Forms window and the real Windows Save dialog. It
 does not drive Notepad, attach to existing apps, or require RDP, Go, an
 administrator account, a compiler or an internet connection.
 
-1. Extract the **whole** kit into a new writable local folder. Leave
+1. Verify the kit ZIP against its published SHA-256 file, then extract
+   the **whole** kit into a new writable local folder. Leave
    `support` and the ZIP inside it intact. Do not run from inside the ZIP.
 2. Double-click `makc-smoke.exe`. Leave the test window in front. Do not
    type, click Save or switch windows. If Windows blocks the unsigned

@@ -3,12 +3,39 @@ package main
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestUnknownPressRequiresObservationWithoutRetry(t *testing.T) {
+	var calls atomic.Int32
+	state, server, client := connectActionLifecycle(t, func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+		calls.Add(1)
+		return []byte(`{"outcome":"unknown","next_tool":"makc_press"}`), nil
+	})
+	ref := rememberLifecycleButton(t, state, server)
+	r, err := client.CallTool(t.Context(), pressArgs(ref))
+	if err != nil || r.IsError {
+		t.Fatalf("ambiguous receipt: %+v (%v)", r, err)
+	}
+	var receipt actionReceipt
+	parseResult(t, r, &receipt)
+	if receipt.Outcome != "unknown" || receipt.NextTool != "makc_observe" {
+		t.Fatalf("ambiguous receipt: %+v", receipt)
+	}
+	duplicate, err := client.CallTool(t.Context(), pressArgs(ref))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectStale(t, duplicate)
+	if calls.Load() != 1 {
+		t.Fatalf("ambiguous press was dispatched %d times", calls.Load())
+	}
+}
 
 func TestQueuedDesktopActionKeepsRefWhenCanceled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -190,7 +217,7 @@ func requireAcceptedLifecyclePress(t *testing.T, client *mcp.ClientSession, ref 
 	}
 	var receipt actionReceipt
 	parseResult(t, r, &receipt)
-	if receipt.Outcome != "accepted" {
+	if receipt.Outcome != "accepted" || receipt.NextTool != "makc_observe" {
 		t.Fatalf("press outcome: %+v", receipt)
 	}
 }

@@ -1,4 +1,4 @@
-# Desktop MCP v0.1.0-preview.3: security regression results
+# Desktop MCP v0.1.0-preview.4: security regression results
 
 Scope: the packaged stdio server, its action opt-ins and the native helper
 boundary. These are focused regression results, not a general vulnerability
@@ -12,13 +12,23 @@ not the separately built GitHub release assets.
 
 | Target | Local package SHA-256 |
 | --- | --- |
-| darwin-arm64 | `4069216f5962de8af55c6e384d1f22ac3c8b04e3d4702f14ad0e39f70f086756` |
-| darwin-amd64 | `a7994595aae69160d7f54102d66c27633b9561049947c5ce2387bbab402ee9c8` |
+| darwin-arm64 | `04be502efcc4f162afa1c833fdb297a8d8e5e5659455002b52aeb35b331c38ef` |
+| darwin-amd64 | `4764ad6cecec06d0a08f0e33f8b05f469439470c4534e171b25a73ead01b7d7d` |
 
 - `TestPackagedDesktopStartup`: 8/8 permission combinations per package.
+  The install probe worked outside the installation directory and
+  rejected an attempt to combine it with action flags.
   The default catalog contained only `makc_observe`. All 12 direct calls
   to disabled action names per package failed as unknown tools. No window
   observation or desktop permission was needed.
+- `TestUnknownPressRequiresObservationWithoutRetry`: the helper fixture
+  returned an ambiguous result with an incorrect next action. The server
+  prescribed a fresh observation, rejected the consumed ref and dispatched
+  exactly once. Both MCP packages also passed three shuffled race runs on
+  Apple Silicon.
+- The release preflight fixture rejected a Windows x64 archive that
+  differed from the copy in the smoke kit even after the standalone
+  archive's checksum was recomputed. This is not a live Windows check.
 - `TestDesktopStdioWithoutDesktop`: eight malformed text requests left the
   fixture write ledger unchanged and the same reference usable. Unicode
   errors matched the fixed diagnostic. Neither private markers nor native
