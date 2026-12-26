@@ -99,6 +99,11 @@ jobs:
       - run: go test -mod=readonly ./...
         if: runner.os == 'Windows'
       - run: go vet -mod=readonly ./...
+      - name: Read native display geometry without sending input
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        env:
+          MAKC_TEST_DISPLAYS: '1'
+        run: go test -mod=readonly -count=1 -v -run '^TestDisplayNative$' .
       - name: Test the headless client without platform backends
         if: runner.os == 'Linux'
         run: |

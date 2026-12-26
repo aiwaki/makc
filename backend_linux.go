@@ -190,6 +190,17 @@ func (b *linuxBackend) ScreenSize(ctx context.Context) (Point, error) {
 	return b.x11.screenSize(ctx)
 }
 
+func (b *linuxBackend) displays(ctx context.Context) ([]Display, error) {
+	if b.mouseInjection == MouseInjectionXDGPortal && b.portal.monitor == nil {
+		return nil, unsupported("portal display geometry requires a selected monitor")
+	}
+	size, err := b.ScreenSize(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []Display{{Size: size, Primary: true}}, nil
+}
+
 func (b *linuxBackend) CursorPos(ctx context.Context) (Point, error) {
 	if b.mouseInjection == MouseInjectionXDGPortal && b.portal.monitor != nil {
 		return Point{}, unsupported("the portal does not report cursor position in the selected monitor")

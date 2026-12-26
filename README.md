@@ -229,6 +229,36 @@ makc.WithMouseMotion(makc.MouseMotionVirtualDesk)
 makc.WithInputTag(0xCAFE)
 ```
 
+### Displays and image coordinates
+
+`client.Mouse.Displays(ctx)` returns a snapshot, primary surface first.
+Windows and macOS report individual displays. The origin can be negative.
+X11 reports one root screen; a portal with a selected monitor reports
+only that monitor, starting at (0, 0). Missing geometry, HID and headless
+clients return `ErrUnsupported`. The existing `ScreenSize` query is unchanged.
+
+```go
+displays, err := client.Mouse.Displays(ctx)
+if err != nil {
+    return err
+}
+// Pixel (900, 600) in an uncropped image of the primary display.
+point, err := displays[0].PointFromImage(
+    makc.Point{X: 900, Y: 600}, makc.Point{X: 3024, Y: 1964},
+)
+if err != nil {
+    return err
+}
+fmt.Println(point) // (450, 300) on a 1512 x 982 surface at (0, 0)
+```
+
+Use the actual image dimensions, not a guessed Retina or DPI multiplier.
+The helper does not take screenshots or move the pointer. Refresh the
+snapshot and image after a layout change. Keep the same Windows DPI
+awareness for queries and moves; makc does not change it. Select
+`WithMouseMotion(MouseMotionVirtualDesk)` when opening a Windows client
+for absolute moves across screens.
+
 ### External USB HID companion (experimental)
 
 For an authorized test rig, accessible workstation or KVM, use a board

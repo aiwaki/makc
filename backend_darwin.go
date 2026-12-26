@@ -148,6 +148,31 @@ func (b *darwinBackend) ScreenSize(ctx context.Context) (Point, error) {
 	}, nil
 }
 
+func (b *darwinBackend) displays(ctx context.Context) ([]Display, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// One snapshot, with a sentinel slot to reject a truncated list.
+	var ids [257]uint32
+	var count uint32
+	if code := b.api.cgGetActiveDisplayList(uint32(len(ids)), &ids[0], &count); code != 0 {
+		return nil, fmt.Errorf("makc: CGGetActiveDisplayList failed: %d", code)
+	}
+	if count >= uint32(len(ids)) {
+		return nil, fmt.Errorf("makc: too many active displays")
+	}
+	out := make([]Display, count)
+	for i, id := range ids[:count] {
+		r := b.api.cgDisplayBounds(id)
+		out[i] = Display{
+			Origin:  Point{int(r.X), int(r.Y)},
+			Size:    Point{int(r.Width), int(r.Height)},
+			Primary: i == 0, // Core Graphics lists the main display first.
+		}
+	}
+	return out, nil
+}
+
 func (b *darwinBackend) CursorPos(ctx context.Context) (Point, error) {
 	if err := checkContext(ctx); err != nil {
 		return Point{}, err
@@ -557,6 +582,12 @@ func loadDarwinAPI() (*darwinAPI, error) {
 	if err := registerDarwinProc(appServices, &api.cgMainDisplayID, "CGMainDisplayID"); err != nil {
 		return nil, err
 	}
+	if err := registerDarwinProc(appServices, &api.cgGetActiveDisplayList, "CGGetActiveDisplayList"); err != nil {
+		return nil, err
+	}
+	if err := registerDarwinProc(appServices, &api.cgDisplayBounds, "CGDisplayBounds"); err != nil {
+		return nil, err
+	}
 	if err := registerDarwinProc(appServices, &api.cgDisplayPixelsWide, "CGDisplayPixelsWide"); err != nil {
 		return nil, err
 	}
@@ -615,6 +646,8 @@ type darwinAPI struct {
 	axIsProcessTrusted func() bool
 
 	cgMainDisplayID             func() uint32
+	cgGetActiveDisplayList      func(uint32, *uint32, *uint32) int32
+	cgDisplayBounds             func(uint32) cgRect
 	cgDisplayPixelsWide         func(uint32) uintptr
 	cgDisplayPixelsHigh         func(uint32) uintptr
 	cgEventCreate               func(uintptr) uintptr
@@ -636,4 +669,8 @@ type darwinAPI struct {
 type cgPoint struct {
 	X float64
 	Y float64
+}
+
+type cgRect struct {
+	X, Y, Width, Height float64
 }
