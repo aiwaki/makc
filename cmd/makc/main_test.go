@@ -97,11 +97,9 @@ func TestHeadlessCommands(t *testing.T) {
 		fails bool
 	}{
 		{[]string{"doctor", "-json"}, `"headlessRecovery":true`, false},
-		{[]string{"simulate", "-json", "../../scenario/testdata/playground.json"}, `"FailedEvent":1`, false},
 		{[]string{"simulate", "../../scenario/testdata/playground.json"}, "Accepted: 3; recovery releases: 1; remaining holds: 0", false},
 		{[]string{"inspect", "-target", "hid", "-json", "../../scenario/testdata/playground.json"}, `"step":1,"event":0`, true},
 		{[]string{"inspect", "-target", "test", "../../scenario/testdata/playground.json"}, "Target test: 0 incompatibilities", false},
-		{[]string{"simulate", "-json", "-"}, "completed", false},
 		{[]string{"run", "-"}, "", true},
 	} {
 		var out strings.Builder
@@ -111,6 +109,35 @@ func TestHeadlessCommands(t *testing.T) {
 		}
 		if strings.Contains(strings.Join(tt.args, " "), "-json") && !json.Valid([]byte(out.String())) {
 			t.Errorf("not JSON: %v", tt.args)
+		}
+	}
+}
+
+func TestSimulationJSON(t *testing.T) {
+	for _, tt := range []struct {
+		path, outcome                   string
+		step, event, accepted, released int
+	}{
+		{"-", "completed", -1, -1, 1, 0},
+		{"../../scenario/testdata/playground.json", "failed", 3, 1, 3, 1},
+	} {
+		var out strings.Builder
+		input := strings.NewReader(`{"version":1,"steps":[{"kind":"text","text":"private-text"}]}`)
+		if err := run([]string{"simulate", "-json", tt.path}, input, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Outcome  string                                `json:"outcome"`
+			Accepted int                                   `json:"accepted"`
+			Released int                                   `json:"released"`
+			Report   struct{ FailedStep, FailedEvent int } `json:"report"`
+		}
+		if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome != tt.outcome || got.Report.FailedStep != tt.step || got.Report.FailedEvent != tt.event ||
+			got.Accepted != tt.accepted || got.Released != tt.released || strings.Contains(out.String(), "private-text") {
+			t.Errorf("%s: unexpected simulation: %+v", tt.path, got)
 		}
 	}
 }
