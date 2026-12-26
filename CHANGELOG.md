@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 for tagged releases.
 
+## [0.5.0] - Unreleased
+
+- Added experimental `OpenHID` and `OpenHIDContext` for explicitly enabled
+  serial/USB CDC companions on Windows, macOS and Linux. Auto selection and
+  existing platform clients are unchanged.
+- Added `MouseInjectionHID` and `KeyboardInjectionHID` diagnostics, mapped
+  key input, five mouse buttons, signed relative moves and whole wheel
+  detents. Unsupported mappings and range errors fail before the batch.
+- Added acknowledged commands, bounded exchanges and a lease that requires
+  autonomous release on the board. An ambiguous transfer ends the session
+  without retrying input. See the [firmware contract](docs/hid-firmware.md).
+
+**Verification:** Physical HID hardware and live Wayland remain unverified.
+
 ## [0.4.0] - 2026-12-03
 
 - Added offline `InputSequence.Validate()` and `DryRun()` with step counts,

@@ -21,6 +21,10 @@ var (
 // OpenHID opens a dedicated mouse and keyboard companion on a serial port.
 // It requires the makc bridge protocol, not an ordinary USB input device.
 // Use a device path on Linux or macOS and a COM name on Windows.
+// The operator must enable the board locally and keep it enabled. The
+// companion accepts relative counts, five buttons, whole wheel detents
+// and mapped virtual keys. A successful command confirms a USB transfer,
+// not the resulting state of a target application.
 func OpenHID(port string) (*Client, error) {
 	return OpenHIDContext(context.Background(), port)
 }
@@ -28,6 +32,9 @@ func OpenHID(port string) (*Client, error) {
 // OpenHIDContext is OpenHID with a startup context. The caller must Close
 // the client to stop lease renewal and release the companion. There is no
 // automatic reconnect or fallback to desktop input.
+// An incompatible protocol returns an error wrapping [ErrUnsupported].
+// After [ErrHIDDisconnected], verify target state before re-arming and
+// opening a fresh client. Do not retry unacknowledged input.
 func OpenHIDContext(ctx context.Context, port string) (*Client, error) {
 	ctx = contextOrBackground(ctx)
 	link, err := hidbridge.Open(ctx, port)

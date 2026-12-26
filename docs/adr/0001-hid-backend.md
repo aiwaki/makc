@@ -42,8 +42,9 @@ Open/OpenContext reject either diagnostic enum, even if both are HID.
 | Wheel / HWheel | whole vertical / horizontal detents |
 
 Unsupported operations, mappings and incompatible versions or features
-wrap ErrUnsupported. Invalid port or numeric domain errors identify the
-field. Transport and context errors preserve errors.Is/As. A lost session
+wrap ErrUnsupported. Invalid ports fail during open. Relative axes or wheel
+values outside the wire domain return ErrHIDRange. Transport and context
+errors preserve errors.Is/As. A lost session
 reports ErrHIDDisconnected, even during cleanup. After Client.Close normal
 client methods return ErrClosed. Never infer desktop delivery from an ACK.
 

@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	// ErrUnsupported is returned when the selected backend cannot run on the
-	// current operating system or platform build.
+	// ErrUnsupported indicates an unavailable backend or an operation,
+	// mapping or protocol the selected backend does not support.
 	ErrUnsupported = errors.New("makc: unsupported backend")
 
 	// ErrClosed is returned after Client.Close has been called.
@@ -234,7 +234,8 @@ type Client struct {
 	listeners map[*Listener]struct{}
 }
 
-// Open initializes a makc client.
+// Open initializes a platform client. Use [OpenHID] for an external
+// companion; neither HID diagnostic value is a valid platform selection.
 func Open(opts ...Option) (*Client, error) {
 	return OpenContext(context.Background(), opts...)
 }

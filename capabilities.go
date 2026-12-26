@@ -4,6 +4,8 @@ import "context"
 
 // Capabilities describes operations implemented by an open client's configured
 // backends. Desktop permissions, devices, and sessions can change afterwards.
+// A companion opened by [OpenHID] supports RelativeMove, MouseButtons and
+// KeyInput, but cannot query state or listen to the target.
 type Capabilities struct {
 	MouseBackend    MouseInjectionBackend
 	KeyboardBackend KeyboardInjectionBackend
