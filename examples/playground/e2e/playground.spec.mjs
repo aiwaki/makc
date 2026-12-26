@@ -132,8 +132,17 @@ test("pointer take stays local until reviewed, then replays as balanced JSON", a
   await page.mouse.up();
   await expect(use).toBeEnabled();
   const replay = dialog.getByRole("button", { name: "Replay on canvas" });
+  await pad.evaluate((canvas) => canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height));
   await replay.click();
   await expect(replay).toBeEnabled();
+  const pixels = await pad.evaluate((canvas) => {
+    const ctx = canvas.getContext("2d");
+    const scale = canvas.width / canvas.getBoundingClientRect().width;
+    const pixel = (x, y) => Array.from(ctx.getImageData(x * scale, y * scale, 1, 1).data);
+    return [pixel(150, 70), pixel(4, 7)];
+  });
+  expect(pixels[0]).toEqual([20, 116, 97, 255]);
+  expect(pixels[1][3]).toBe(0);
   await use.click();
   await expect(dialog).not.toBeVisible();
   const file = testInfo.outputPath("take.json");
@@ -145,6 +154,31 @@ test("pointer take stays local until reviewed, then replays as balanced JSON", a
   await page.getByRole("button", { name: "Run simulation" }).click();
   await expect(page.getByText("Simulation completed")).toBeVisible();
   await expect(page.getByText("No held controls")).toBeVisible();
+});
+
+test("a worker failure discards a pending take without replacing the scenario", async ({ page }) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message.type !== "record") return post.call(this, message, ...args);
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
+        data: { type: "engine-error", message: "Failed while checking take." },
+      })));
+    };
+  });
+  await page.reload();
+  const record = page.getByRole("button", { name: "Record pointer", exact: true });
+  await expect(page.getByText("WASM ready", { exact: true })).toBeVisible();
+  const values = () => page.locator("#steps input, #steps select").evaluateAll((fields) => fields.map((f) => f.value));
+  const before = await values();
+  expect(before.length).toBeGreaterThan(0);
+  await record.click();
+  const dialog = page.getByRole("dialog", { name: "Record pointer" });
+  await dialog.locator("canvas").click({ position: { x: 25, y: 30 } });
+  await expect(dialog).not.toBeVisible();
+  await expect(record).toBeDisabled();
+  await expect(page.getByText("Engine unavailable", { exact: true })).toBeVisible();
+  expect(await values()).toEqual(before);
 });
 
 test("pause-only exports drop stale fault targets", async ({ page }, testInfo) => {

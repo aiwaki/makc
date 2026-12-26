@@ -91,6 +91,7 @@ worker.addEventListener("message", ({ data }) => {
   }
 });
 worker.addEventListener("error", () => engineFailed("Could not start the WebAssembly worker."));
+worker.addEventListener("messageerror", () => engineFailed("Could not read the WebAssembly worker response."));
 
 function showRelease(version) {
   if (typeof version !== "string" || !/^v\d+\.\d+\.\d+$/.test(version)) return;
@@ -109,6 +110,8 @@ function setEngine(state, text) {
 }
 
 function engineFailed(message) {
+  recorder.abort();
+  clearTimeout(timer);
   setEngine("error", "Engine unavailable");
   problem = { step: -1, message };
   activeRun = 0;

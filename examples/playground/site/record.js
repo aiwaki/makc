@@ -27,7 +27,8 @@ export function pointerRecorder(compile, apply) {
     context.strokeStyle = context.fillStyle = "#147461";
     context.lineWidth = 2;
     context.beginPath();
-    for (const { x, y } of points.slice(0, count)) context.lineTo(x, y);
+    context.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < count; i++) context.lineTo(points[i].x, points[i].y);
     context.stroke();
     const end = points[count - 1];
     context.beginPath();
@@ -137,6 +138,11 @@ export function pointerRecorder(compile, apply) {
   });
 
   return {
+    abort() {
+      if (!dialog.open) return;
+      clear();
+      dialog.close();
+    },
     receive(id, result) {
       if (pending !== id || !dialog.open) return false;
       pending = null;
