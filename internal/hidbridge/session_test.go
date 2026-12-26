@@ -20,10 +20,15 @@ type fakePort struct {
 	respond        func([]byte, []byte) []byte
 	blockWrite     chan struct{}
 	blockRead      chan struct{}
+	writeErr       error
 	closeCount     int
 }
 
 func (p *fakePort) write(ctx context.Context, b []byte) (int, error) {
+	if p.writeErr != nil {
+		p.pending = append(p.pending, b[0])
+		return 1, p.writeErr
+	}
 	if p.blockWrite != nil {
 		close(p.blockWrite)
 		<-ctx.Done()
@@ -269,6 +274,45 @@ func TestCancellationAndTimeout(t *testing.T) {
 			}
 			cancel()
 		}
+	}
+}
+
+func TestPartialWriteClosesWithoutRetry(t *testing.T) {
+	p := new(fakePort)
+	s := openFake(t, p)
+	p.writeErr = io.ErrClosedPipe
+	maybe, err := s.Send(context.Background(), Button(1, true))
+	if !maybe || !errors.Is(err, io.ErrClosedPipe) || !errors.Is(err, ErrDisconnected) {
+		t.Fatalf("partial write: uncertain=%t err=%v", maybe, err)
+	}
+	if !errors.Is(s.Close(), io.ErrClosedPipe) || len(p.pending) != 1 || len(p.sent) != 1 || p.closeCount != 1 {
+		t.Fatal("sent more bytes or lost the original fault")
+	}
+}
+
+func TestHeartbeatFailureStopsRenewal(t *testing.T) {
+	p := &fakePort{respond: func(f, r []byte) []byte {
+		if f[2] == keepAlive {
+			r[len(r)-1] ^= 1
+		}
+		return r
+	}}
+	s, err := connect(context.Background(), p, time.Second, 5*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	select {
+	case <-s.done:
+	case <-time.After(time.Second):
+		t.Fatal("heartbeat did not stop after a corrupt ACK")
+	}
+	if maybe, err := s.Send(context.Background(), Key(4, true)); maybe ||
+		!errors.Is(err, ErrDisconnected) || !errors.Is(err, errFrame) {
+		t.Fatalf("send after heartbeat failure: uncertain=%t err=%v", maybe, err)
+	}
+	if !errors.Is(s.Close(), ErrDisconnected) || len(p.sent) != 2 || p.closeCount != 1 {
+		t.Fatal("renewed a failed lease or sent END after losing the link")
 	}
 }
 
