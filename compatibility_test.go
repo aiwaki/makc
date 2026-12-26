@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,5 +101,9 @@ func TestV1ScenarioInterchange(t *testing.T) {
 	trace, err := scenario.SimulateVirtual(context.Background(), replay.Steps, replay.SimulationFault())
 	if err != nil || trace.Outcome != "completed" || trace.Accepted != 3 || len(trace.Held) != 0 || trace.Report.VirtualElapsed != plan.Plan.PauseDuration {
 		t.Fatalf("simulation %+v: %v", trace, err)
+	}
+	want := []scenario.PathPoint{{Step: -1}, {Step: 0, X: -70, Y: 40}}
+	if !slices.Equal(plan.Path, want) || !slices.Equal(trace.Path, want) {
+		t.Fatalf("coordinates changed: plan %v, trace %v, want %v", plan.Path, trace.Path, want)
 	}
 }

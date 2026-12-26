@@ -67,7 +67,11 @@ func TestDisplaysSnapshot(t *testing.T) {
 	if b.list[0] != other || b.list[1] != main {
 		t.Fatal("mutated backend geometry")
 	}
-	for _, list := range [][]Display{nil, {other}, {main, main}, {main, {}}} {
+	b.list = nil
+	if _, err := c.Mouse.Displays(nil); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("no active displays: %v", err)
+	}
+	for _, list := range [][]Display{{other}, {main, main}, {main, {}}} {
 		b.list = list
 		if _, err := c.Mouse.Displays(nil); err == nil {
 			t.Fatalf("accepted %v", list)

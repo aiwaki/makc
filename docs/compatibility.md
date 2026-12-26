@@ -7,14 +7,17 @@ requires no import changes.
 ## Public Go packages
 
 The documented API in the root package and [scenario](../scenario/) is
-stable throughout 1.x. Existing valid calls keep their signatures and
-documented behavior. We keep the deprecated `pkg/types`, `pkg/types/keys`
+stable throughout 1.x under the source compatibility rules below.
+Exported functions keep their signatures and documented behavior.
+We keep the deprecated `pkg/types`, `pkg/types/keys`
 and `pkg/types/buttons` forwarding packages for this major version. New
 code should use the root package. Removing a stable API or changing its
 meaning requires a new major version.
 
 Minor releases may add exported names, struct fields, enum values, targets
-and backend capabilities. Use keyed literals, handle unknown enum values
+and backend capabilities. Unkeyed struct literals are **not** covered:
+adding a field can break `makc.Point{10, 20}`. Use
+`makc.Point{X: 10, Y: 20}` instead. Handle unknown enum values
 and check capabilities at runtime. Do not rely on struct memory layout,
 unexported types, internal packages, exact error messages or native packet
 counts. Fixes can reject previously accepted invalid input. Changes to the

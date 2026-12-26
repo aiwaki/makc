@@ -14,6 +14,11 @@ for tagged releases.
 - Added external-package contract tests for partial writes and failed
   recovery, cancellation and reuse, and recorded pointer gestures through
   JSON, dry run and virtual simulation. No migration from 0.9.0 is required.
+- Fixed hotkeys with multiple keyboards. A release now clears only that
+  device's press. Linux checks each participating keyboard for a pre-held
+  trigger before arming the listener.
+- An empty native display list now returns an error matching
+  `ErrUnsupported`, including when the session has no active screen.
 
 **Verification limits:** HID remains experimental and untested on physical
 hardware. Live Wayland and physical multi-monitor setups have not been tested.
