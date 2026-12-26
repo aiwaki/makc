@@ -8,6 +8,11 @@ for tagged releases.
 
 ## [0.4.0] - Unreleased
 
+- Added `ListenOptions.ScrubInjectedFlags` to clear Win32 `LLMHF_INJECTED`,
+  `LLMHF_LOWER_IL_INJECTED`, `LLKHF_INJECTED`, and
+  `LLKHF_LOWER_IL_INJECTED` bits from low-level hook payloads before they are
+  passed to the next hook. The original flags remain visible on the emitted
+  `InputEvent`.
 - Added offline `InputSequence.Validate()` and `DryRun()` with step counts,
   programmed pauses, backend requirements, and warnings about unpaired input.
 - `Run` checks every step before sending any input. Validation errors include

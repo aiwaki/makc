@@ -34,6 +34,16 @@ type ListenOptions struct {
 	// NormalizeOwnInjected clears injected markers from events tagged as this
 	// client's own input before filtering.
 	NormalizeOwnInjected bool
+
+	// ScrubInjectedFlags clears the Win32 injected bits from low-level hook
+	// payloads before they are passed to the next hook in the chain:
+	// LLMHF_INJECTED and LLMHF_LOWER_IL_INJECTED for mouse hooks, and
+	// LLKHF_INJECTED and LLKHF_LOWER_IL_INJECTED for keyboard hooks. The
+	// original flags are still reported on this listener's InputEvent.
+	// Hooks called later in the chain will observe the cleared payload.
+	// Only the Windows low-level hook backend acts on this option; other
+	// backends ignore it.
+	ScrubInjectedFlags bool
 }
 
 // ListenBackend selects the input listening primitive.

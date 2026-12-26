@@ -24,8 +24,8 @@ func TestWinHookRoutesFollowInstallingThread(t *testing.T) {
 	const mouseThread, keyboardThread = uint32(111), uint32(222)
 	first, second := &winBackend{}, &winBackend{}
 	var mouseEvents, keyEvents int
-	winHookRoutes.Store(mouseThread, winHookRoute{first, func(event InputEvent) { mouseEvents++ }})
-	winHookRoutes.Store(keyboardThread, winHookRoute{second, func(event InputEvent) { keyEvents++ }})
+	winHookRoutes.Store(mouseThread, winHookRoute{backend: first, emit: func(event InputEvent) { mouseEvents++ }})
+	winHookRoutes.Store(keyboardThread, winHookRoute{backend: second, emit: func(event InputEvent) { keyEvents++ }})
 	t.Cleanup(func() {
 		winHookRoutes.Delete(mouseThread)
 		winHookRoutes.Delete(keyboardThread)
@@ -36,6 +36,71 @@ func TestWinHookRoutesFollowInstallingThread(t *testing.T) {
 	dispatchWinMouseHook(mouseThread, wmMouseMove, &msllHookStruct{})
 	if mouseEvents != 1 || keyEvents != 1 || first.cachedCursor.Load() == nil || second.cachedCursor.Load() != nil {
 		t.Fatalf("wrong hook route: mouse=%d keys=%d", mouseEvents, keyEvents)
+	}
+}
+
+func TestWinHookScrubsInjectedFlagsWhenEnabled(t *testing.T) {
+	const thread = uint32(333)
+	var events []InputEvent
+	winHookRoutes.Store(thread, winHookRoute{
+		backend:            &winBackend{},
+		emit:               func(event InputEvent) { events = append(events, event) },
+		scrubInjectedFlags: true,
+	})
+	t.Cleanup(func() { winHookRoutes.Delete(thread) })
+
+	const unrelatedMouseFlag = 0x80000000
+	mouse := &msllHookStruct{Flags: llmhfInjected | llmhfLowerIntegrityInjected | unrelatedMouseFlag}
+	dispatchWinMouseHook(thread, wmMouseMove, mouse)
+	if mouse.Flags != unrelatedMouseFlag {
+		t.Fatalf("mouse flags = %#x, want %#x", mouse.Flags, uint32(unrelatedMouseFlag))
+	}
+
+	keyboard := &kbdllHookStruct{VKCode: 0x41, Flags: llkhfInjected | llkhfLowerIntegrityInjected | llkhfExtended}
+	dispatchWinKeyboardHook(thread, wmKeyDown, keyboard)
+	if keyboard.Flags != llkhfExtended {
+		t.Fatalf("keyboard flags = %#x, want %#x", keyboard.Flags, uint32(llkhfExtended))
+	}
+
+	if len(events) != 2 || !events[0].Injected || !events[0].LowerIntegrityInjected ||
+		!events[1].Injected || !events[1].LowerIntegrityInjected {
+		t.Fatalf("original injected flags should still be reported: %+v", events)
+	}
+
+	// Scrubbing applies to every hook callback payload, even messages that
+	// do not produce a makc event.
+	unknownMouse := &msllHookStruct{Flags: llmhfInjected | llmhfLowerIntegrityInjected}
+	dispatchWinMouseHook(thread, 0xFFFF, unknownMouse)
+	unknownKeyboard := &kbdllHookStruct{Flags: llkhfInjected | llkhfLowerIntegrityInjected}
+	dispatchWinKeyboardHook(thread, 0xFFFF, unknownKeyboard)
+	if unknownMouse.Flags != 0 || unknownKeyboard.Flags != 0 {
+		t.Fatalf("unrecognized messages were not scrubbed: mouse=%#x keyboard=%#x", unknownMouse.Flags, unknownKeyboard.Flags)
+	}
+	if len(events) != 2 {
+		t.Fatalf("unrecognized messages should not emit events: %d", len(events))
+	}
+
+	dispatchWinMouseHook(thread, wmMouseMove, nil)
+	dispatchWinKeyboardHook(thread, wmKeyDown, nil)
+}
+
+func TestWinHookPreservesInjectedFlagsByDefault(t *testing.T) {
+	const thread = uint32(334)
+	winHookRoutes.Store(thread, winHookRoute{backend: &winBackend{}, emit: func(InputEvent) {}})
+	t.Cleanup(func() { winHookRoutes.Delete(thread) })
+
+	mouseFlags := uint32(llmhfInjected | llmhfLowerIntegrityInjected)
+	mouse := &msllHookStruct{Flags: mouseFlags}
+	dispatchWinMouseHook(thread, wmMouseMove, mouse)
+	if mouse.Flags != mouseFlags {
+		t.Fatalf("mouse flags = %#x, want %#x", mouse.Flags, mouseFlags)
+	}
+
+	keyboardFlags := uint32(llkhfInjected | llkhfLowerIntegrityInjected | llkhfExtended)
+	keyboard := &kbdllHookStruct{VKCode: 0x41, Flags: keyboardFlags}
+	dispatchWinKeyboardHook(thread, wmKeyDown, keyboard)
+	if keyboard.Flags != keyboardFlags {
+		t.Fatalf("keyboard flags = %#x, want %#x", keyboard.Flags, keyboardFlags)
 	}
 }
 

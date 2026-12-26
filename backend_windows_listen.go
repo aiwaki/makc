@@ -93,8 +93,9 @@ func (b *winBackend) ListenInput(ctx context.Context, opts ListenOptions) (*List
 }
 
 type winHookRoute struct {
-	backend *winBackend
-	emit    func(InputEvent)
+	backend            *winBackend
+	emit               func(InputEvent)
+	scrubInjectedFlags bool
 }
 
 var winHookRoutes sync.Map // thread ID -> winHookRoute
@@ -127,19 +128,34 @@ func ensureWinHookCallbacks(api *winAPI) {
 }
 
 func dispatchWinMouseHook(threadID, message uint32, hook *msllHookStruct) {
+	if hook == nil {
+		return
+	}
 	if value, ok := winHookRoutes.Load(threadID); ok {
 		route := value.(winHookRoute)
 		route.backend.cachedCursor.Store(&Point{X: int(hook.Pt.X), Y: int(hook.Pt.Y)})
-		if event, ok := mouseHookEvent(message, hook); ok {
+		event, ok := mouseHookEvent(message, hook)
+		if route.scrubInjectedFlags {
+			hook.Flags &^= llmhfInjected | llmhfLowerIntegrityInjected
+		}
+		if ok {
 			route.emit(event)
 		}
 	}
 }
 
 func dispatchWinKeyboardHook(threadID, message uint32, hook *kbdllHookStruct) {
+	if hook == nil {
+		return
+	}
 	if value, ok := winHookRoutes.Load(threadID); ok {
-		if event, ok := keyboardHookEvent(message, hook); ok {
-			value.(winHookRoute).emit(event)
+		route := value.(winHookRoute)
+		event, ok := keyboardHookEvent(message, hook)
+		if route.scrubInjectedFlags {
+			hook.Flags &^= llkhfInjected | llkhfLowerIntegrityInjected
+		}
+		if ok {
+			route.emit(event)
 		}
 	}
 }
@@ -192,7 +208,7 @@ func (b *winBackend) runHookInputListener(ctx context.Context, opts ListenOption
 			stats.dropped.Add(1)
 		}
 	}
-	winHookRoutes.Store(threadID, winHookRoute{backend: b, emit: emit})
+	winHookRoutes.Store(threadID, winHookRoute{backend: b, emit: emit, scrubInjectedFlags: opts.ScrubInjectedFlags})
 
 	type installed struct {
 		hook    uintptr

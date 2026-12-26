@@ -104,6 +104,9 @@ for event := range listener.Events {
 CGEventTap. `Stats().Dropped` counts events lost to a full Go channel.
 `Overruns()` counts evdev kernel overruns separately. `Listener.Close()`
 requests shutdown, and `Wait()` returns after cleanup and channel closure.
+On Windows low-level hooks, `ListenOptions.ScrubInjectedFlags` clears the
+`INJECTED` bits in the hook payload before the next hook in the chain sees it,
+while this listener's own `InputEvent` keeps the original flags.
 
 ---
 
