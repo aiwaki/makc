@@ -125,9 +125,17 @@ func keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
 }
 
 type inputHolds struct {
-	up    map[inputControl]int
-	held  map[inputControl]int
-	order []inputControl
+	physicalKey func(Key) Key
+	up          map[inputControl]int
+	held        map[inputControl]int
+	order       []inputControl
+}
+
+func (h *inputHolds) keyboardControl(event KeyboardEvent) (inputControl, State, bool) {
+	if h.physicalKey != nil && event.Kind == KeyboardEventKey {
+		event.Key = h.physicalKey(event.Key)
+	}
+	return keyboardControl(event)
 }
 
 func (h *inputHolds) expect(control inputControl, state State, ok bool) {

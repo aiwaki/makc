@@ -93,11 +93,21 @@ func (b *hidBackend) MoveMouse(ctx context.Context, m MouseMove) error {
 }
 
 func (b *hidBackend) SetMouseButton(ctx context.Context, button MouseButton, state State) error {
-	return b.InjectMouse(ctx, []MouseEvent{MouseButtonEvent(button, state)})
+	return b.recoveryResult(state, b.InjectMouse(ctx, []MouseEvent{MouseButtonEvent(button, state)}))
 }
 
 func (b *hidBackend) SetKey(ctx context.Context, key Key, state State) error {
-	return b.InjectKeyboard(ctx, []KeyboardEvent{KeyEvent(key, state)})
+	return b.recoveryResult(state, b.InjectKeyboard(ctx, []KeyboardEvent{KeyEvent(key, state)}))
+}
+
+func (b *hidBackend) recoveryResult(state State, err error) error {
+	// Recovery shares one deadline across all holds. If it expires before
+	// an Up is submitted, the transport is still healthy and renewing the
+	// hold. End the lease instead of waiting for a future client Close.
+	if state == Up && err != nil && !errors.Is(err, ErrHIDDisconnected) {
+		return errors.Join(err, ErrHIDDisconnected, b.Close())
+	}
+	return err
 }
 
 func (b *hidBackend) InjectMouse(ctx context.Context, events []MouseEvent) error {

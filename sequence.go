@@ -168,6 +168,9 @@ func (c *Client) Run(ctx context.Context, sequence InputSequence) error {
 
 func (c *Client) runInput(ctx context.Context, steps []InputStep) error {
 	var holds inputHolds
+	if c.backend.KeyboardInjection() == KeyboardInjectionHID {
+		holds.physicalKey = hidPhysicalKey
+	}
 	if err := validateInputSteps(steps, &holds); err != nil {
 		return err
 	}
@@ -201,7 +204,7 @@ func (c *Client) runInputStep(ctx context.Context, step InputStep, holds *inputH
 			return nil
 		}
 		return sendBatches(ctx, step.Keyboard, nil, keyboardPause, c.backend.InjectKeyboard,
-			func(event KeyboardEvent) { holds.confirm(keyboardControl(event)) })
+			func(event KeyboardEvent) { holds.confirm(holds.keyboardControl(event)) })
 	case InputStepPause:
 		return sleepContext(ctx, step.Duration)
 	default:

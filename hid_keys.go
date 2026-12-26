@@ -1,5 +1,19 @@
 package makc
 
+// Use the same physical identity for mapping and for paired cleanup.
+func hidPhysicalKey(k Key) Key {
+	switch k {
+	case KeyControl:
+		return KeyLeftControl
+	case KeyShift:
+		return KeyLeftShift
+	case KeyAlt:
+		return KeyLeftAlt
+	default:
+		return k
+	}
+}
+
 // Keyboard/Keypad page (0x07). In particular, VK values are not usage
 // IDs, and keypad keys are distinct from the main number row.
 func hidUsage(k Key) byte {
@@ -13,7 +27,7 @@ func hidUsage(k Key) byte {
 	case k >= KeyNumpad1 && k <= KeyNumpad9:
 		return 0x59 + byte(k-KeyNumpad1)
 	default:
-		return hidUsages[k]
+		return hidUsages[hidPhysicalKey(k)]
 	}
 }
 
@@ -30,7 +44,6 @@ var hidUsages = map[Key]byte{
 	KeyMultiply: 0x55, KeySubtract: 0x56, KeyAdd: 0x57,
 	KeyNumpad0: 0x62, KeyDecimal: 0x63, KeyApps: 0x65,
 	KeyExecute: 0x74, KeyHelp: 0x75, KeySelect: 0x77,
-	KeyControl: 0xe0, KeyLeftControl: 0xe0, KeyShift: 0xe1, KeyLeftShift: 0xe1,
-	KeyAlt: 0xe2, KeyLeftAlt: 0xe2, KeyLeftWindows: 0xe3,
+	KeyLeftControl: 0xe0, KeyLeftShift: 0xe1, KeyLeftAlt: 0xe2, KeyLeftWindows: 0xe3,
 	KeyRightControl: 0xe4, KeyRightShift: 0xe5, KeyRightAlt: 0xe6, KeyRightWindows: 0xe7,
 }

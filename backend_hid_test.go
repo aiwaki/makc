@@ -193,6 +193,52 @@ func TestHIDCanceledHold(t *testing.T) {
 	}
 }
 
+func TestHIDModifierAliasRecovery(t *testing.T) {
+	for _, pair := range [][2]Key{
+		{KeyShift, KeyLeftShift}, {KeyLeftControl, KeyControl}, {KeyAlt, KeyLeftAlt},
+		{KeyShift, KeyRightShift},
+	} {
+		t.Run(pair[0].String()+"/"+pair[1].String(), func(t *testing.T) {
+			c, l := hidFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			l.send = func(_ context.Context, i int) (bool, error) {
+				if i == 0 {
+					cancel()
+				}
+				return false, nil
+			}
+			err := c.RunSteps(ctx, KeyboardStep(KeyDownEvent(pair[0])), KeyboardStep(KeyUpEvent(pair[1])))
+			want := []hidbridge.Command{hidbridge.Key(hidUsage(pair[0]), true)}
+			if pair[1] != KeyRightShift {
+				want = append(want, hidbridge.Key(hidUsage(pair[0]), false))
+			}
+			if !errors.Is(err, context.Canceled) || !reflect.DeepEqual(l.events, want) {
+				t.Fatalf("recovery: %v, events: %+v, want %+v", err, l.events, want)
+			}
+		})
+	}
+}
+
+func TestHIDExpiredRecoveryStopsLease(t *testing.T) {
+	for _, mouse := range []bool{false, true} {
+		l := new(fakeHIDLink)
+		b := &hidBackend{link: l}
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		var err error
+		if mouse {
+			err = b.SetMouseButton(ctx, ButtonLeft, Up)
+		} else {
+			err = b.SetKey(ctx, KeyA, Up)
+		}
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrHIDDisconnected) ||
+			l.closed != 1 || len(l.events) != 0 {
+			t.Errorf("mouse=%t: cleanup=%v closes=%d events=%v", mouse, err, l.closed, l.events)
+		}
+	}
+}
+
 func TestHIDCloseInterruptsInput(t *testing.T) {
 	c, l := hidFixture(t)
 	started := make(chan struct{})

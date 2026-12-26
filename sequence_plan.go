@@ -51,7 +51,7 @@ func validateInputSteps(steps []InputStep, holds *inputHolds) error {
 					return &SequenceValidationError{StepIndex: i, EventIndex: j, Err: err}
 				}
 				if holds != nil {
-					holds.expect(keyboardControl(event))
+					holds.expect(holds.keyboardControl(event))
 				}
 			}
 		default:
