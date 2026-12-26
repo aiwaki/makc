@@ -18,7 +18,6 @@ import (
 
 const (
 	linuxEvdevNameMax = 256
-	linuxKeyMax       = 0x2ff
 	linuxKeyBitsLen   = linuxKeyMax/8 + 1
 
 	linuxEvMax      = 0x1f

@@ -14,6 +14,37 @@ for tagged releases.
   passed to the next hook. The original flags remain visible on the emitted
   `InputEvent`.
 
+## [0.7.0] - 2026-12-26
+
+- Added the [scenario](scenario/) package and [JSON v1 schema](scenario/v1.schema.json)
+  for offline analysis, compilation and headless simulation. The decoder
+  rejects ambiguous duplicate fields, unexpected step properties and invalid
+  Unicode. Analysis and replay have separate resource limits.
+- Added `makc inspect` with optional target checking, `makc simulate` with
+  virtual time and `makc doctor` for offline environment diagnostics.
+- Added fuzz tests for the document reader and a shared Playground example.
+  The Go library still requires only Go 1.23. Playground and the MCP tools
+  have independent release cycles.
+
+**Verification limits:** HID remains experimental and untested on physical
+hardware. Live Wayland has not been tested end to end.
+
+## [0.6.0] - 2026-12-26
+
+- Added offline `InputSequence.Preflight` and open-client `Client.Preflight`.
+  `RunChecked` rejects known backend incompatibilities before the first send.
+- Added `RunWithReport` with zero-based failure locations, logical event
+  counts, timing, uncertain delivery, recovery and possible remaining holds.
+  Reports exclude text payloads. The original error chain remains available.
+- Added a bounded `Sequence` builder with reusable steps, paired holds,
+  repeats and local names. Added virtual time, one-shot cancellation and
+  timeouts to the headless test client. Existing waits stay real by default.
+- Fixed paired cleanup for generic and left modifier aliases on macOS and
+  Linux. Added HID reply fuzzing and sequence allocation benchmarks.
+
+**Verification limits:** HID remains experimental and has not been tested
+on physical hardware. Live Wayland has not been tested end to end.
+
 ## [0.5.0] - 2026-12-26
 
 - Added experimental `OpenHID` and `OpenHIDContext` for explicitly enabled

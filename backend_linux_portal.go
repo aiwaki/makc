@@ -380,8 +380,8 @@ func (e *portalUnacknowledged) Unwrap() error { return e.error }
 
 func portalBatchProgress(confirmed int, state State, err error) error {
 	var unacknowledged *portalUnacknowledged
-	if state == Down && errors.As(err, &unacknowledged) {
-		return &batchError{confirmed: confirmed, possibleDown: true, err: err}
+	if errors.As(err, &unacknowledged) {
+		return &batchError{confirmed: confirmed, uncertain: true, possibleDown: state == Down, err: err}
 	}
 	return batchProgress(confirmed, err)
 }
