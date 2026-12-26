@@ -207,12 +207,12 @@ type ListenerStats struct {
 	Dropped uint64
 }
 
-// listenerStats is the internal counter pair shared between the goroutine
-// producing events and Listener.Stats.
+// listenerStats is shared between the producer and listener.
 type listenerStats struct {
-	delivered atomic.Uint64
-	dropped   atomic.Uint64
-	overruns  atomic.Uint64
+	delivered   atomic.Uint64
+	dropped     atomic.Uint64
+	overruns    atomic.Uint64
+	interrupted atomic.Bool // Native listener paused; events may have been missed.
 }
 
 func newListenerStats() *listenerStats {
@@ -272,6 +272,14 @@ func (l *Listener) Wait() error {
 
 // Listen starts an input listener.
 func (c *Client) Listen(ctx context.Context, opts ListenOptions) (*Listener, error) {
+	return c.listen(ctx, opts, nil)
+}
+
+type chordListener interface {
+	listenChord(context.Context, ListenOptions, chordState) (*Listener, error)
+}
+
+func (c *Client) listen(ctx context.Context, opts ListenOptions, chord *chordState) (*Listener, error) {
 	release, err := c.acquireBackend(ctx)
 	if err != nil {
 		return nil, err
@@ -282,7 +290,12 @@ func (c *Client) Listen(ctx context.Context, opts ListenOptions) (*Listener, err
 		return nil, err
 	}
 	ctx, stop := c.operationContext(ctx)
-	listener, err := c.backend.ListenInput(ctx, opts)
+	var listener *Listener
+	if backend, ok := c.backend.(chordListener); ok && chord != nil {
+		listener, err = backend.listenChord(ctx, opts, *chord)
+	} else {
+		listener, err = c.backend.ListenInput(ctx, opts)
+	}
 	if err != nil {
 		stop()
 		return nil, err

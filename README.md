@@ -105,6 +105,43 @@ CGEventTap. `Stats().Dropped` counts events lost to a full Go channel.
 `Overruns()` counts evdev kernel overruns separately. `Listener.Close()`
 requests shutdown, and `Wait()` returns after cleanup and channel closure.
 
+### Hotkeys and cancellation
+
+`client.RegisterHotkey(ctx, makc.KeyControl, makc.KeyF8)` watches a global
+chord while the listener is open. It doesn't reserve or swallow the keys.
+Read from `hotkey.Pressed` for notifications (no key payloads), and call
+`hotkey.Close()` then `hotkey.Wait()` when finished. One notification
+is buffered; repeated presses coalesce until you receive it.
+
+For a stop key, use a child context. This example assumes a previously
+opened client and a reviewed sequence. **RunChecked sends real input on
+a real client.**
+
+```go
+guard, stop, err := client.WithEmergencyStop(ctx) // Escape
+if err != nil {
+    return err // No listener: do not run unguarded.
+}
+defer stop()
+err = client.RunChecked(guard, seq)
+if errors.Is(context.Cause(guard), makc.ErrEmergencyStop) {
+    log.Print("Stopped by Escape")
+}
+return err
+```
+
+Both helpers require the default keyboard listener and its permissions.
+On Linux at least one readable evdev device must advertise the complete
+chord. Mice with only button codes and makc's own virtual keyboard do
+not qualify. Re-register after disconnecting a participating keyboard.
+Release the trigger before registration. Press the modifiers after
+registration, then the trigger. Extra modifiers
+are allowed. Tagged own and marked injected events are ignored where the
+backend can identify them. A lost listener, dropped events or an overrun
+cancel the guard with `ErrHotkeyLost`. Cancellation is cooperative: it
+cannot interrupt a blocked native call or guarantee delivery of a key.
+HID and test clients have no keyboard listener.
+
 ---
 
 ## Platform setup
@@ -438,6 +475,15 @@ in total. Both cap each pause at 5 seconds. The example deliberately
 interrupts a click, accepts three events and releases the held button.
 This is a successful simulation, not a system delivery test. Human-readable
 positions start at 1; JSON positions start at 0.
+
+### Recording a pointer gesture
+
+`scenario.RecordPointer(samples)` converts an explicit, application-local
+take to a balanced JSON v1 document. It never opens a listener. Capture
+only in a visible, opted-in surface; discard on focus loss. The returned
+points use the supplied coordinates, not a system screen transform. Review
+them with `scenario.SimulateVirtual(ctx, doc.Steps, scenario.Fault{})`
+before any native use. See the [pointer example](scenario/#pointer-takes).
 
 ## Diagnostics
 
