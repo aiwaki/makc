@@ -54,7 +54,8 @@ type displayProvider interface {
 // order of other surfaces is not stable. On Windows, use WithMouseMotion
 // with MouseMotionVirtualDesk for absolute moves outside the primary.
 // X11 exposes its root screen as one surface; a selected portal monitor
-// has its own local origin. Backends without geometry return ErrUnsupported.
+// has its own local origin. Backends without geometry and sessions with
+// no active display return an error matching ErrUnsupported.
 func (m *Mouse) Displays(ctx context.Context) ([]Display, error) {
 	release, err := m.acquireBackend(ctx)
 	if err != nil {
@@ -73,6 +74,9 @@ func (m *Mouse) Displays(ctx context.Context) ([]Display, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(displays) == 0 {
+		return nil, unsupported("no active display in this session")
 	}
 	primary := -1
 	for i, d := range displays {

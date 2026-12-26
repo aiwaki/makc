@@ -56,8 +56,39 @@ func TestHotkeyMatcher(t *testing.T) {
 			t.Errorf("event %d", i)
 		}
 	}
-	if chord.down[KeyA] || chord.down[KeyRightShift] {
+	if chord.down[chordPress{key: KeyA}] || chord.down[chordPress{key: KeyRightShift}] {
 		t.Fatal("retained unrelated input")
+	}
+}
+
+func TestHotkeyAggregatesModifiersAcrossKeyboards(t *testing.T) {
+	s, err := newChord([]Key{KeyControl, KeyEscape})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed := func(device uintptr, key Key, state State) bool {
+		e := keyStroke(key, state)
+		e.Device = device
+		return s.match(e)
+	}
+	feed(1, KeyLeftControl, Down)
+	feed(2, KeyLeftControl, Down)
+	feed(1, KeyLeftControl, Up)
+	if !feed(2, KeyEscape, Down) {
+		t.Fatal("second keyboard lost its modifier")
+	}
+	feed(1, KeyEscape, Up)
+	if feed(2, KeyEscape, Down) {
+		t.Fatal("unrelated release allowed a repeat")
+	}
+	feed(2, KeyEscape, Up)
+	if !feed(1, KeyEscape, Down) {
+		t.Fatal("cross-device chord lost")
+	}
+	feed(1, KeyEscape, Up)
+	feed(2, KeyLeftControl, Up)
+	if len(s.down) != 0 || feed(1, KeyEscape, Down) {
+		t.Fatal("stale modifier")
 	}
 }
 

@@ -27,10 +27,14 @@ custom input tools.
 ## Install
 
 ```sh
-go get github.com/aiwaki/makc
+go get github.com/aiwaki/makc@v1.0.0
 ```
 
-Requires Go 1.23+.
+Requires Go 1.23+. The [1.x compatibility policy](docs/compatibility.md)
+covers the public Go API, JSON v1 scenarios and platform limitations.
+The experimental HID backend has not been tested on physical hardware.
+Live Wayland qualification is pending.
+
 On recent macOS releases, Go 1.23 may need `-ldflags=-B=gobuildid` to
 produce a binary with the Mach-O UUID required by the system loader.
 

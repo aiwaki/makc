@@ -20,6 +20,32 @@ go test -run '^$' -fuzz '^FuzzResponse$' -fuzztime=15s ./internal/hidbridge
 go test -run '^$' -bench '^BenchmarkSequence' -benchmem .
 ```
 
+## Compatibility checks
+
+Run the public contract tests without a desktop:
+
+```sh
+CGO_ENABLED=0 go test -count=1 -run '^TestV1' .
+go test -race -mod=readonly ./...
+```
+
+For a release, compare against the previous tag with
+`golang.org/x/exp/cmd/apidiff` installed outside this module. From the
+previous clean checkout, export the API, then compare in the candidate
+checkout using the same Go toolchain:
+
+```sh
+apidiff -m -w /path/to/previous.api github.com/aiwaki/makc
+# From the candidate checkout:
+apidiff -m -incompatible /path/to/previous.api github.com/aiwaki/makc
+```
+
+Investigate every incompatible change against the
+[compatibility policy](docs/compatibility.md). Test the published module
+from an external consumer with no workspace or replace directive. In a
+graphical Windows or macOS session, `MAKC_TEST_DISPLAYS=1 go test -count=1
+-run '^TestDisplayNative$' -v .` reads display geometry without sending input.
+
 ## Pull Requests
 
 - Keep changes focused and describe the user-visible behavior.

@@ -110,6 +110,12 @@ func linuxListenEvdev(ctx context.Context, opts ListenOptions, chord *chordState
 	devices, err := openLinuxEvdevDevices(opts.Mask)
 	if err == nil && chord != nil {
 		devices, err = selectChordDevices(devices, *chord, linuxSupportedKeys)
+		if err == nil {
+			err = checkIdleTrigger(devices, chord.trigger, linuxEvdevKeyDown)
+			if err != nil {
+				closeLinuxEvdevDevices(devices)
+			}
+		}
 	}
 	if err != nil {
 		cancel()
@@ -123,6 +129,23 @@ func linuxListenEvdev(ctx context.Context, opts ListenOptions, chord *chordState
 	})
 
 	return newListener(events, done, cancel, stats), nil
+}
+
+func checkIdleTrigger(devices []*linuxEvdevDevice, trigger Key, down func(int, uint16) (bool, error)) error {
+	code, err := linuxKeyCode(trigger)
+	if err != nil {
+		return err
+	}
+	for _, d := range devices {
+		held, err := down(d.fd, code)
+		if err != nil {
+			return fmt.Errorf("makc: check hotkey trigger: %w", err)
+		}
+		if held {
+			return errors.New("makc: release the hotkey trigger before registering")
+		}
+	}
+	return nil
 }
 
 // Query supported codes on the actual listener descriptors. EV_KEY alone
