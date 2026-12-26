@@ -18,6 +18,13 @@ import (
 
 const fixtureText = "Cafe\u0301 \u03bb \U0001f680"
 
+func TestSetTextRejectsInvalidUTF8(t *testing.T) {
+	raw := []byte(`{"snapshot_id":"id","ref":"ref","text":"` + "\xff" + `"}`)
+	if err := validateTextArguments(raw); err == nil || !strings.Contains(err.Error(), "Unicode") {
+		t.Fatalf("invalid UTF-8 was not rejected: %v", err)
+	}
+}
+
 func TestSetTextScopeAndArguments(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -44,13 +51,35 @@ func TestSetTextScopeAndArguments(t *testing.T) {
 	}{
 		{`{"snapshot_id":"id","ref":"ref"}`, "required"},
 		{`{"snapshot_id":"id","ref":"ref","text":null}`, "string"},
+		{`{"snapshot_id":"id","ref":"ref","text":["private-marker"]}`, "string"},
+		{`{"snapshot_id":"id","ref":"ref","text":{"value":"private-marker"}}`, "string"},
+		{`{"snapshot_id":"id","ref":"ref","text":8276304}`, "string"},
+		{`{"snapshot_id":"id","ref":"ref","text":"private-marker","private-marker":true}`, "additional properties"},
+		{`{"snapshot_id":"id","ref":"ref","text":"private-marker","te\u0078t":""}`, "duplicate"},
+		{`{"snapshot_id":"id","ref":{"field":"private-marker"},"text":"ok"}`, "string"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\ud800"}`, "Unicode"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\udfff"}`, "Unicode"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\uD800\uD800"}`, "Unicode"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\uDFFF\uD800"}`, "Unicode"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\uD834x\uDD1E"}`, "Unicode"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\uD800\uDC00\uDBFF\uDFFF"}`, "snapshot is not current"},
+		{`{"snapshot_id":"id","ref":"ref","text":"\\ud800\ufffd"}`, "snapshot is not current"},
 		{`{"snapshot_id":"id","ref":"ref","text":"value","pid":999}`, "additional properties"},
 		{`{"snapshot_id":"id","ref":"ref","text":"\u0000"}`, "1024 UTF-8 bytes"},
 		{`{"snapshot_id":"id","ref":"ref","text":""}`, "snapshot is not current"},
 	} {
 		r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "makc_set_text", Arguments: json.RawMessage(tt.args)})
+		if err == nil {
+			raw, err := json.Marshal(r)
+			if err != nil || bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte("8276304")) {
+				t.Error("set_text validation echoed an argument or failed to encode the error")
+			}
+		}
 		if err != nil || !r.IsError || len(r.Content) != 1 || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, tt.want) {
 			t.Fatalf("expected rejection %q before helper launch, got %+v (%v)", tt.want, r, err)
+		}
+		if tt.want == "Unicode" && r.Content[0].(*mcp.TextContent).Text != "set_text arguments must contain valid Unicode JSON" {
+			t.Fatal("expected a sanitized Unicode error")
 		}
 	}
 }

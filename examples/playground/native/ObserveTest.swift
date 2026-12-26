@@ -2,7 +2,35 @@ import Foundation
 
 @main
 struct ObserveTest {
+    static func testScrollDispatch() throws {
+        var focused = true
+        var current = true
+        var writes = 0
+        func scroll(_ check: (Int) -> Bool) throws {
+            try validateActionDispatch(scrollbar: 42, contains: check,
+                                       focused: { focused }, current: { current })
+            writes += 1
+        }
+        do {
+            try scroll { _ in focused = false; return true }
+            preconditionFailure("Focus was lost during the AX walk")
+        } catch is ObservationError {}
+        focused = true
+        do {
+            try scroll { _ in current = false; return true }
+            preconditionFailure("The binding expired during the AX walk")
+        } catch is ObservationError {}
+        current = true
+        do {
+            try scroll { _ in false }
+            preconditionFailure("An out-of-scope scrollbar was accepted")
+        } catch is ObservationError {}
+        try scroll { $0 == 42 }
+        precondition(writes == 1)
+    }
+
     static func main() throws {
+        try testScrollDispatch()
         precondition(validActionText(""))
         precondition(validActionText(String(repeating: "\u{03BB}", count: 512)))
         precondition(!validActionText(String(repeating: "\u{03BB}", count: 513)))

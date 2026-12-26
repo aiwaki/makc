@@ -1,0 +1,57 @@
+name: Desktop MCP smoke kit
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-windows-smoke.yml'
+      - 'examples/playground/package-windows-smoke.sh'
+      - 'examples/playground/native/windows/ObserveTest.cs'
+      - 'examples/playground/build-windows-observer.ps1'
+      - 'examples/playground/mcp/WINDOWS_SMOKE.md'
+      - 'examples/playground/mcp/cmd/makc-desktop-mcp/**'
+      - 'examples/playground/mcp/go.*'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-kit:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/playground/mcp/go.mod
+          cache-dependency-path: examples/playground/mcp/go.sum
+      - name: Build test fixture
+        shell: pwsh
+        run: ./examples/playground/build-windows-observer.ps1 -OutputDir dist/native
+      - name: Bundle the published preview and the standalone test
+        shell: bash
+        run: bash examples/playground/package-windows-smoke.sh dist/native/makc-observe-test.exe
+      - name: Preflight only (no interactive desktop)
+        shell: pwsh
+        run: |
+          $zip = Get-Item dist/makc-smoke-windows-x64-*.zip
+          $dest = Join-Path $env:RUNNER_TEMP 'smoke kit'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dest
+          Set-Location (Join-Path $dest $zip.BaseName)
+          & .\makc-smoke.exe --preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Preflight failed' }
+          $result = Get-Content makc-result-*.json -Raw | ConvertFrom-Json
+          if ($result.Result -ne 'PREFLIGHT_ONLY' -or $result.NativeMachine -ne 'AMD64') {
+            throw 'Unexpected platform or result'
+          }
+          Add-Content -LiteralPath support/makc-desktop-mcp-windows-amd64.zip -Value 'corrupt'
+          $log = & .\makc-smoke.exe --preflight
+          if ($LASTEXITCODE -ne 1 -or !($log -match 'SHA-256 mismatch')) {
+            throw 'The altered archive was not rejected by the digest check'
+          }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-smoke-kit-windows-x64
+          path: dist/makc-smoke-windows-x64-*.zip*
+          if-no-files-found: error

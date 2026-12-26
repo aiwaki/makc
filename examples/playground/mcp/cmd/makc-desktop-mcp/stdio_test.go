@@ -43,7 +43,7 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	mismatch := exec.CommandContext(ctx, clientPath, "--helper", helperPath, "--pid", "123", "--title", "Protocol Fixture")
-	mismatch.Env = append(os.Environ(), "MAKC_DESKTOP_TEST_PROTOCOL=999")
+	mismatch.Env = append(os.Environ(), "MAKC_DESKTOP_TEST_PROTOCOL=2")
 	if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
 		t.Fatalf("mismatched helper was not rejected at startup: %v (%s)", err, output)
 	}
@@ -148,6 +148,35 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 	reject(call("makc_set_text", setTextInput{findRef(current, "Button", actionPress), "wrong kind"}), "does not allow")
 	const unicodeText = "Cafe\u0301 \u03bb \U0001f680"
 	set(findRef(current, "Plain field", actionSetText), unicodeText, "verified")
+	// Malformed requests must neither reach the helper nor consume a valid ref.
+	safeRef := findRef(observe(), "Plain field", actionSetText)
+	const marker = "stdio-private-marker"
+	for _, tt := range []struct{ raw, want string }{
+		{`"x\ud800y"`, "Unicode"},
+		{`"x\udc00y"`, "Unicode"},
+		{`["stdio-private-marker"]`, "string"},
+		{`{"key":"stdio-private-marker"}`, "string"},
+		{"8276304", "string"},
+		{"null", "string"},
+		{"", "required"},
+		{`"` + strings.Repeat(marker, 60) + `"`, "1024 UTF-8 bytes"},
+	} {
+		args := map[string]any{"snapshot_id": safeRef.SnapshotID, "ref": safeRef.Ref}
+		if tt.raw != "" {
+			args["text"] = json.RawMessage(tt.raw)
+		}
+		r := call("makc_set_text", args)
+		reject(r, tt.want)
+		if tt.want == "Unicode" && r.Content[0].(*mcp.TextContent).Text != "set_text arguments must contain valid Unicode JSON" {
+			t.Fatal("expected a sanitized Unicode error over stdio")
+		}
+		data, err := json.Marshal(r)
+		if err != nil || bytes.Contains(data, []byte(marker)) || bytes.Contains(data, []byte("8276304")) {
+			t.Fatal("invalid text error or reflected argument in stdio response")
+		}
+	}
+	const preserved = "\ufffd and \\ud800"
+	set(safeRef, preserved, "verified")
 	set(findRef(observe(), "Plain field", actionSetText), "", "verified")
 	set(findRef(observe(), "Plain field", actionSetText), "fixture-only ambiguous response", "unknown")
 	set(findRef(observe(), "Plain field", actionSetText), "fixture-only sensitive diagnostic", "failure")
@@ -242,7 +271,7 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 		}
 		writes = append(writes, value)
 	}
-	want := []string{unicodeText, "", "fixture-only ambiguous response", "fixture-only sensitive diagnostic", "fixture-only late page"}
+	want := []string{unicodeText, preserved, "", "fixture-only ambiguous response", "fixture-only sensitive diagnostic", "fixture-only late page"}
 	if !slices.Equal(writes, want) || scanner.Err() != nil {
 		t.Fatalf("native fixture received the wrong writes: %q (%v)", writes, scanner.Err())
 	}
@@ -270,6 +299,11 @@ func TestPackagedDesktopStartup(t *testing.T) {
 	if out, err := version.Output(); err != nil || strings.TrimSpace(string(out)) != "makc-desktop-mcp "+desktopVersion {
 		t.Fatalf("packaged version: %q (%v)", out, err)
 	}
+	checkPackagedActionPermissions(t, binary, args)
+}
+
+func startPackagedDesktop(t *testing.T, ctx context.Context, binary string, args []string, wantVersion string) *mcp.ClientSession {
+	t.Helper()
 	// No --helper or actual window: startup must find and check the bundled
 	// native binary without attempting an observation or requesting permission.
 	cmd := observerCommand(ctx, binary, args...)
@@ -281,20 +315,17 @@ func TestPackagedDesktopStartup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("startup with the sibling native helper: %v", err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		if err := session.Close(); err != nil {
 			t.Error(err)
 		}
 		if stderr.Len() != 0 {
 			t.Errorf("unexpected package startup stderr: %s", &stderr)
 		}
-	}()
+	})
 	init := session.InitializeResult()
-	if init.ServerInfo.Name != "makc-desktop-mcp" || init.ServerInfo.Version != desktopVersion || init.ProtocolVersion == "" {
+	if init.ServerInfo.Name != "makc-desktop-mcp" || init.ServerInfo.Version != wantVersion || init.ProtocolVersion == "" {
 		t.Fatalf("unexpected packaged initialize: %+v", init)
 	}
-	list, err := session.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 1 || list.Tools[0].Name != "makc_observe" {
-		t.Fatalf("unexpected default packaged tools: %+v (%v)", list, err)
-	}
+	return session
 }

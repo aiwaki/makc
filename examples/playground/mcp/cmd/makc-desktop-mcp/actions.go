@@ -16,6 +16,10 @@ import (
 
 const snapshotTTL = 45 * time.Second
 
+// One percentage point, plus one ULP at 1 for subtraction of two rounded
+// fractions in [0,1]. Keep in sync with the Swift and Windows helpers.
+const scrollTolerance = 0.01 + 0x1p-52
+
 type actionKind string
 
 const (
@@ -183,6 +187,7 @@ func addPressTool(server *mcp.Server, dispatch actionDispatch, state *observatio
 }
 
 func addSetTextTool(server *mcp.Server, dispatch actionDispatch, state *observations, singleLine bool) {
+	server.AddReceivingMiddleware(guardTextArguments)
 	description := "Replace the contents of one editable, non-secure text field in the selected foreground window. Requires a set_text ref from the latest observation. Does not submit the field."
 	if singleLine {
 		description += " The replacement cannot contain line breaks."
@@ -255,9 +260,13 @@ func (s *observations) runAction(ctx context.Context, dispatch actionDispatch, o
 	if err := json.Unmarshal(out, &receipt); err != nil {
 		return nil, actionReceipt{}, errors.New("invalid native action receipt; observe again before taking another action")
 	}
-	if receipt.Position != nil && (kind != actionScroll || !validScrollPosition(*receipt.Position)) ||
-		kind == actionScroll && receipt.Outcome == "verified" && receipt.Position == nil {
+	if receipt.Position != nil && (kind != actionScroll || !validScrollPosition(*receipt.Position)) {
 		return nil, actionReceipt{}, errors.New("invalid native scroll position; observe again before taking another action")
+	}
+	if kind == actionScroll && receipt.Outcome == "verified" {
+		if receipt.Position == nil || payload.Position == nil || math.Abs(*receipt.Position-*payload.Position) > scrollTolerance {
+			return nil, actionReceipt{}, errors.New("native scroll position does not confirm the requested position; observe again before taking another action")
+		}
 	}
 	summary := actionSummary(kind, receipt.Outcome)
 	if summary == "" {

@@ -135,7 +135,7 @@ func startWindowsFixture(t *testing.T, ctx context.Context, dir, title string, f
 	if len(fixtureArgs) == 0 {
 		fixtureArgs = []string{"--fixture", title}
 	}
-	app := exec.CommandContext(ctx, filepath.Join(dir, "makc-observe-test.exe"), fixtureArgs...)
+	app := observerCommand(ctx, filepath.Join(dir, "makc-observe-test.exe"), fixtureArgs...)
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
 	}

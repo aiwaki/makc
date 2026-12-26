@@ -2,7 +2,7 @@
 set -euo pipefail
 
 demo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tag="${1:?Usage: prepare-desktop-mcp-release.sh <preview tag> <assets directory>}"
+tag="${1:?Usage: prepare-desktop-mcp-release.sh <desktop tag> <assets directory>}"
 assets="${2:?Missing assets directory}"
 
 fail() {
@@ -10,10 +10,12 @@ fail() {
   exit 1
 }
 
-if [[ ! "$tag" =~ ^makc-desktop-mcp-v([0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*)$ ]]; then
-  fail "Expected a Desktop MCP preview tag (makc-desktop-mcp-vX.Y.Z-preview.N)."
+number='(0|[1-9][0-9]*)'
+pattern="^makc-desktop-mcp-v${number}[.]${number}[.]${number}(-preview[.][1-9][0-9]*)?$"
+if [[ ! "$tag" =~ $pattern ]]; then
+  fail "Expected makc-desktop-mcp-vX.Y.Z or makc-desktop-mcp-vX.Y.Z-preview.N."
 fi
-version="${BASH_REMATCH[1]}"
+version="${tag#makc-desktop-mcp-v}"
 built_version="$(awk '$1 == "desktopVersion" && $2 == "=" { gsub(/"/, "", $3); print $3 }' \
   "$demo/mcp/cmd/makc-desktop-mcp/main.go")"
 [[ "$version" == "$built_version" ]] || fail "Tag $version does not match Desktop MCP version $built_version."

@@ -349,9 +349,9 @@ private func axEnabledState(_ element: AXUIElement) -> AXEnabledState {
 @MainActor
 private func isFocused(_ target: ObservationTarget, _ focusTarget: AXUIElement?) -> Bool {
     let app = AXUIElementCreateApplication(target.pid)
-    guard let focusTarget, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
-          let focused = axValue(app, kAXFocusedWindowAttribute) else { return false }
-    return CFEqual(focused, focusTarget)
+    guard let focusTarget, let focused = axValue(app, kAXFocusedWindowAttribute),
+          CFEqual(focused, focusTarget) else { return false }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
 }
 
 func selectActionFocus<Window: Equatable>(owner: Window, directSheets: [Window], childrenComplete: Bool,
@@ -602,6 +602,21 @@ func exactActionText(_ actual: String, _ expected: String) -> Bool {
     actual.utf8.elementsEqual(expected.utf8)
 }
 
+// Walking the scrollbar's AX parents can block. Finish that work before
+// checking foreground ownership and expiry, not between the checks and write.
+func validateActionDispatch<Bar>(scrollbar: Bar?, contains: (Bar) -> Bool,
+                                 focused: () -> Bool, current: () -> Bool) throws {
+    if let scrollbar, !contains(scrollbar) {
+        throw ObservationError("The scrollbar is outside the selected window or sheet.")
+    }
+    guard focused() else {
+        throw ObservationError("The selected window does not have foreground keyboard focus.")
+    }
+    guard current() else {
+        throw ObservationError("The selected process changed or the snapshot expired.")
+    }
+}
+
 @available(macOS 14.0, *)
 @MainActor
 func perform(_ target: ObservationTarget, request: ActionRequest, action: ElementAction) async throws -> ActionReceipt {
@@ -637,12 +652,9 @@ func perform(_ target: ObservationTarget, request: ActionRequest, action: Elemen
        text.unicodeScalars.contains(where: CharacterSet.newlines.contains) {
         throw ObservationError("A single-line text field does not accept line breaks.")
     }
-    guard isFocused(target, snapshot.focusTarget) else {
-        throw ObservationError("The selected window does not have foreground keyboard focus.")
-    }
-    guard request.isFresh, processStart(target.pid) == startedAt else {
-        throw ObservationError("The selected process changed or the snapshot expired.")
-    }
+    try validateActionDispatch(scrollbar: candidate.scroller?.element, contains: snapshot.containsActionTarget,
+                               focused: { isFocused(target, snapshot.focusTarget) },
+                               current: { processStart(target.pid) == startedAt && request.isFresh })
     switch action {
     case .press:
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
@@ -662,8 +674,7 @@ func perform(_ target: ObservationTarget, request: ActionRequest, action: Elemen
         }
         return ActionReceipt(outcome: "verified")
     case .scroll:
-        guard let position = request.position, let bar = candidate.scroller,
-              snapshot.containsActionTarget(bar.element) else {
+        guard let position = request.position, let bar = candidate.scroller else {
             throw ObservationError("Missing position or scrollbar.")
         }
         let value = bar.range.value(at: position) as NSNumber
@@ -674,7 +685,8 @@ func perform(_ target: ObservationTarget, request: ActionRequest, action: Elemen
               snapshot.containsActionTarget(current.element) else {
             return ActionReceipt(outcome: "unverified")
         }
-        return ActionReceipt(outcome: abs(current.position - position) <= 0.01 ? "verified" : "unverified",
+        let tolerance = 0.01 + Double.ulpOfOne
+        return ActionReceipt(outcome: abs(current.position - position) <= tolerance ? "verified" : "unverified",
                              position: current.position)
     }
 }
@@ -714,7 +726,7 @@ struct Observe {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             if args == ["--protocol-version"] {
-                try FileHandle.standardOutput.write(contentsOf: Data("makc-observe-protocol 2\n".utf8))
+                try FileHandle.standardOutput.write(contentsOf: Data("makc-observe-protocol 3\n".utf8))
                 return
             }
             guard #available(macOS 14.0, *) else { throw ObservationError("makc-observe requires macOS 14 or later.") }
