@@ -80,12 +80,18 @@ async function observe(expectedTitle, expectModal = false, previousTitle = null)
   const deadline = Date.now() + 10_000;
   for (;;) {
     const result = await tool("makc_observe", {});
-    require(!result.isError, result.content?.[0]?.text || "Observation failed.");
+    const message = result.content?.[0]?.text;
     const snapshot = result.structuredContent;
-    if (previousTitle && snapshot?.title === previousTitle && Date.now() < deadline) {
+    // The modal may change between the helper's pre- and post-capture checks.
+    // Poll only the read following a transition, never replay the press.
+    const transitioning = result.isError
+      ? message === "The owned modal dialog changed or is no longer active. Observe the window again."
+      : snapshot?.title === previousTitle;
+    if (previousTitle && transitioning && Date.now() < deadline) {
       await delay(120);
       continue;
     }
+    require(!result.isError, message || "Observation failed.");
     require(snapshot?.title === expectedTitle && Boolean(snapshot.owned_modal) === expectModal,
       "The observation did not match the expected disposable window.");
     const jpeg = Buffer.from(result.content.find(item => item.type === "image" && item.mimeType === "image/jpeg")?.data || "", "base64");
@@ -99,7 +105,14 @@ async function press(snapshot, label) {
   require(buttons.length === 1, "The expected test button was not identified exactly once: " + label);
   const ref = { snapshot_id: snapshot.snapshot_id, ref: buttons[0].ref };
   const result = await tool("makc_press", ref);
-  require(!result.isError && result.structuredContent?.outcome === "accepted", "The test button press was not accepted.");
+  require(!result.isError, label + ": " + (result.content?.[0]?.text || "Press failed."));
+  const { outcome, next_tool } = result.structuredContent || {};
+  require(next_tool === "makc_observe", label + ": missing next observation.");
+  if (outcome === "unknown") {
+    console.error(label + ": unconfirmed press; verifying the transition without retrying.");
+  } else {
+    require(outcome === "accepted", label + ": unexpected press outcome.");
+  }
   return ref;
 }
 

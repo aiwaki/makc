@@ -111,8 +111,13 @@ func testWindowsStdio(t *testing.T, dir string, withScreenshot bool) {
 	if withScreenshot {
 		wantContent = 2
 	}
+	if result.IsError && len(result.Content) == 1 {
+		if message, ok := result.Content[0].(*mcp.TextContent); ok {
+			t.Fatalf("Windows observation failed: %s", message.Text)
+		}
+	}
 	if result.IsError || len(result.Content) != wantContent {
-		t.Fatalf("unexpected observation result: %+v", result)
+		t.Fatalf("unexpected observation: isError=%t, content count=%d, want %d", result.IsError, len(result.Content), wantContent)
 	}
 	if withScreenshot {
 		attached, ok := result.Content[1].(*mcp.ImageContent)
