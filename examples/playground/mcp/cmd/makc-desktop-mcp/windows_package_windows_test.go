@@ -54,7 +54,9 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	mismatch := observerCommand(ctx, binary, args...)
-	mismatch.Env = append(append([]string(nil), env...), "MAKC_DESKTOP_TEST_PROTOCOL=999")
+	// Protocol 5 predates the Windows session-lock check. Refuse that exact
+	// combination even when the binary and fixture otherwise agree.
+	mismatch.Env = append(append([]string(nil), env...), "MAKC_DESKTOP_TEST_PROTOCOL=5")
 	if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
 		t.Fatalf("incompatible helper was not rejected: %v (%s)", err, output)
 	}

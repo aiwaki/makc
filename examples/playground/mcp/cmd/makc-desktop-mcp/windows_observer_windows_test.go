@@ -274,7 +274,7 @@ func TestWindowsStdioActions(t *testing.T) {
 	wait := func(ready func(windowsSnapshot) bool) windowsSnapshot {
 		t.Helper()
 		var last windowsSnapshot
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		for end := time.Now().Add(2 * helperTimeout("--observe")); time.Now().Before(end); {
 			last = read()
 			if ready(last) {
 				return last

@@ -11,6 +11,46 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestHelperTimeout(t *testing.T) {
+	for _, mode := range []string{"", "--offer-actions", "--observe"} {
+		if got := helperTimeout(mode); got != 15*time.Second {
+			t.Errorf("observation %q: timeout %s", mode, got)
+		}
+	}
+	for _, mode := range []string{"--press", "--scroll", "--set-text", "--list-windows", "--unknown"} {
+		if got := helperTimeout(mode); got != 10*time.Second {
+			t.Errorf("command %q: timeout %s", mode, got)
+		}
+	}
+}
+
+func TestTimedOutPressCannotBeReplayed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		state := &observations{gate: make(chan struct{}, 1)}
+		session := new(mcp.ServerSession)
+		ref := rememberLifecycleButton(t, state, session)
+		calls := 0
+		dispatch := func(ctx context.Context, mode string, _ []byte) ([]byte, error) {
+			calls++
+			ctx, cancel := context.WithTimeout(ctx, helperTimeout(mode))
+			defer cancel()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		run := func() error {
+			_, _, err := state.runAction(t.Context(), dispatch, session, ref, actionPress, actionPayload{})
+			return err
+		}
+		start := time.Now()
+		if err := run(); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 10*time.Second {
+			t.Fatalf("unexpected action deadline: %v after %v", err, time.Since(start))
+		}
+		if err := run(); err == nil || calls != 1 {
+			t.Fatalf("ambiguous action replay: %v, calls=%d", err, calls)
+		}
+	})
+}
+
 func TestUnknownPressRequiresObservationWithoutRetry(t *testing.T) {
 	var calls atomic.Int32
 	state, server, client := connectActionLifecycle(t, func(_ context.Context, _ string, _ []byte) ([]byte, error) {

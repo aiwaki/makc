@@ -16,6 +16,7 @@ internal static class Observe
     private const int MaxWindows = 128;
     private const int MaxNodes = 128;
     private const int MaxDepth = 16;
+    private const int MaxScanMilliseconds = 3000;
     private const uint DesktopReadObjects = 1;
     private const uint GwOwner = 4;
     private const int UserObjectName = 2;
@@ -162,7 +163,7 @@ internal static class Observe
 
         private bool Exhausted
         {
-            get { return visits >= MaxNodes || clock.ElapsedMilliseconds >= 2000; }
+            get { return visits >= MaxNodes || clock.ElapsedMilliseconds >= MaxScanMilliseconds; }
         }
 
         internal void Visit(AutomationElement element, int pid, int depth)
@@ -245,7 +246,7 @@ internal static class Observe
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 1 && args[0] == "--protocol-version")
             {
-                Console.WriteLine("makc-observe-windows-protocol 5");
+                Console.WriteLine("makc-observe-windows-protocol 6");
                 return 0;
             }
             if (args.Length == 3 && args[0] == "--list-windows" && args[1] == "--pid")
@@ -387,8 +388,8 @@ internal static class Observe
                 }
             }
         }
-        if (target.Owner != null)
-            CheckTarget(target, hwnd);
+        // Even a non-modal window can be locked or replaced during capture.
+        CheckTarget(target, hwnd);
         return new {
             pid = target.pid, title = target.title, windowID = target.windowID, processStartUS = target.processStartUS,
             observedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
@@ -540,6 +541,8 @@ internal static class Observe
 
         if (candidate.RequireKeyboardFocus && !fresh.Element.Current.HasKeyboardFocus)
             throw new ObservationError("The selected text field lost keyboard focus. Observe the window again.");
+        if (!IsFresh(request))
+            throw new ObservationError("The selected window or action reference is no longer current.");
 
         if (kind == "set_text")
             return SetText(target, hwnd, bounds, fresh, request.text);
