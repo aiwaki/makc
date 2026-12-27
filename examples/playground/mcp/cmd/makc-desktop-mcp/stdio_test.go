@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,22 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 		clientPath = build(".", "makc-desktop-mcp")
 	}
 	helperPath := build("./testdata/observer", "fixture-observer")
+	t.Run("short caller deadline", func(t *testing.T) {
+		t.Setenv("MAKC_DESKTOP_TEST_SLOW_PROBE", "1")
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		if err := checkObserverProtocol(ctx, helperPath); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() == nil {
+			t.Fatalf("expected caller deadline, got %v (context: %v)", err, ctx.Err())
+		}
+	})
+	if runningUnderRosetta() {
+		t.Run("slow Intel helper startup", func(t *testing.T) {
+			t.Setenv("MAKC_DESKTOP_TEST_SLOW_PROBE", "1")
+			if err := checkObserverProtocol(t.Context(), helperPath); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	mismatch := exec.CommandContext(ctx, clientPath, "--helper", helperPath, "--pid", "123", "--title", "Protocol Fixture")

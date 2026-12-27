@@ -313,20 +313,31 @@ func expectedProtocol() string {
 	return observerProtocol
 }
 
-func checkObserverProtocol(ctx context.Context, helper string) error {
-	deadline := 3 * time.Second
-	if runtime.GOOS == "windows" {
-		deadline = windowsObserverTimeout
+func protocolTimeout(platform string, translated bool) time.Duration {
+	switch {
+	case platform == "windows":
+		return windowsObserverTimeout
+	case platform == "darwin" && translated:
+		// A cold Intel helper under Rosetta can take over 10s to start.
+		// This probe runs before any observation or action reference exists.
+		return 15 * time.Second
+	default:
+		return 3 * time.Second
 	}
+}
+
+func checkObserverProtocol(ctx context.Context, helper string) error {
+	deadline := protocolTimeout(runtime.GOOS, runningUnderRosetta())
 	probeCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	cmd := observerCommand(probeCtx, helper, "--protocol-version")
 	out := &limitedOutput{limit: 64}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil {
-		if probeCtx.Err() != nil {
-			return fmt.Errorf("makc-observe protocol check: %w", probeCtx.Err())
-		}
+	err := cmd.Run()
+	if probeCtx.Err() != nil {
+		return fmt.Errorf("makc-observe protocol check: %w", probeCtx.Err())
+	}
+	if err != nil {
 		return fmt.Errorf("could not check makc-observe at %q; install the helper from the same package: %w", helper, err)
 	}
 	if strings.TrimSpace(out.buf.String()) != expectedProtocol() {
