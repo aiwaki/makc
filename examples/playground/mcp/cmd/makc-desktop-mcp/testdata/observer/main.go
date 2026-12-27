@@ -31,6 +31,9 @@ func main() {
 func run() error {
 	args := os.Args[1:]
 	if slices.Equal(args, []string{"--protocol-version"}) {
+		if os.Getenv("MAKC_DESKTOP_TEST_SLOW_PROBE") == "1" {
+			time.Sleep(4 * time.Second)
+		}
 		version := os.Getenv("MAKC_DESKTOP_TEST_PROTOCOL")
 		if version == "" {
 			version = "3"

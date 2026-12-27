@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	desktopVersion   = "0.1.0-preview.4"
+	desktopVersion   = "0.1.0-preview.5"
 	observerProtocol = "makc-observe-protocol 3"
 	maxHelperBytes   = 1024 * 1024
 	maxImageBytes    = 512 * 1024
@@ -144,8 +144,19 @@ func (b *limitedOutput) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+// A capture can include two accessibility scans around a JPEG. Only those
+// reads get extra time; no action is retried or given a longer deadline.
+func helperTimeout(mode string) time.Duration {
+	switch mode {
+	case "", "--offer-actions", "--observe":
+		return 15 * time.Second
+	default:
+		return 10 * time.Second
+	}
+}
+
 func (s *windowScope) callHelper(ctx context.Context, mode string, input []byte, options ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, helperTimeout(mode))
 	defer cancel()
 	args := []string{"--pid", strconv.Itoa(s.pid), "--title", s.title}
 	s.mu.Lock()
@@ -164,10 +175,11 @@ func (s *windowScope) callHelper(ctx context.Context, mode string, input []byte,
 	}
 	out, diagnostic := &limitedOutput{limit: maxHelperBytes}, &limitedOutput{limit: 1024}
 	cmd.Stdout, cmd.Stderr = out, diagnostic
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
 		// Native diagnostics for a text write are not part of the receipt.
 		// Do not forward them: a helper or platform error may contain its input.
 		if message := strings.TrimSpace(diagnostic.buf.String()); mode != "--set-text" && strings.HasPrefix(message, "makc-observe: ") {
@@ -259,6 +271,9 @@ func newServer(scope *windowScope, options actionOptions) *mcp.Server {
 		if err != nil {
 			return nil, metadata{}, err
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, metadata{}, err
+		}
 		if err := state.endPage(req.Session, input, &o, time.Now()); err != nil {
 			return nil, metadata{}, err
 		}
@@ -313,20 +328,31 @@ func expectedProtocol() string {
 	return observerProtocol
 }
 
-func checkObserverProtocol(ctx context.Context, helper string) error {
-	deadline := 3 * time.Second
-	if runtime.GOOS == "windows" {
-		deadline = windowsObserverTimeout
+func protocolTimeout(platform string, translated bool) time.Duration {
+	switch {
+	case platform == "windows":
+		return windowsObserverTimeout
+	case platform == "darwin" && translated:
+		// A cold Intel helper under Rosetta can take over 10s to start.
+		// This probe runs before any observation or action reference exists.
+		return 15 * time.Second
+	default:
+		return 3 * time.Second
 	}
+}
+
+func checkObserverProtocol(ctx context.Context, helper string) error {
+	deadline := protocolTimeout(runtime.GOOS, runningUnderRosetta())
 	probeCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	cmd := observerCommand(probeCtx, helper, "--protocol-version")
 	out := &limitedOutput{limit: 64}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil {
-		if probeCtx.Err() != nil {
-			return fmt.Errorf("makc-observe protocol check: %w", probeCtx.Err())
-		}
+	err := cmd.Run()
+	if probeCtx.Err() != nil {
+		return fmt.Errorf("makc-observe protocol check: %w", probeCtx.Err())
+	}
+	if err != nil {
 		return fmt.Errorf("could not check makc-observe at %q; install the helper from the same package: %w", helper, err)
 	}
 	if strings.TrimSpace(out.buf.String()) != expectedProtocol() {

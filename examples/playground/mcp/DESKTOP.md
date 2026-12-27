@@ -33,6 +33,8 @@ candidate archive (version, digest, OS build, native architecture, result):
 - Check a normal application separately from fixtures. Record unsupported
   controls or steps that required manual input. Confirm that switching
   focus or replacing the selected window prevents further actions.
+- On Windows, also check that a locked session refuses window listing and
+  observation before inspecting the requested target.
 - Include the limits of the tested platforms in the release notes.
   Windows observation can miss fast intermediate pointer positions. The
   Linux desktop observer is out of scope and live Wayland is unqualified.
@@ -49,13 +51,26 @@ a window or requesting permissions. Starting with `0.1.0-preview.3`, the
 macOS server requires observer protocol 3. Replace both executables
 when upgrading.
 
-Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.4).
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.5).
 Run `./makc-desktop-mcp --check-install` on macOS or
 `.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
 are accepted in this mode. Exit code 0 and a JSON object with `version`,
 `os`, `binary_arch` and `observer_protocol` mean the bundled helper
 answered the protocol probe. This does not verify permissions, focus,
 live actions or the host CPU under emulation.
+
+On Apple Silicon, use the `darwin-arm64` ZIP. The Intel build under
+Rosetta may need extra time to start its helper. Starting with preview.5,
+the startup protocol check allows up to 15 seconds under Rosetta,
+compared with 3 seconds on native macOS and 10 on Windows. A shorter
+client deadline still applies. This does not extend an action deadline
+or the lifetime of a snapshot. Preview.4 itself uses 3 seconds on all Macs.
+
+On both platforms the native capture for `makc_observe` has 15 seconds
+for window checks, tree scans and an optional JPEG. Action calls still
+have a 10-second native deadline. Capture time counts against the
+45-second lifetime of an action reference. If a capture times out, take
+a new observation. Never replay a timed-out action automatically.
 
 To build and smoke-test the preview from a checkout (Swift and Go 1.25+):
 
@@ -312,8 +327,13 @@ The prototype has no global typing, horizontal scrolling, or coordinate fallback
 
 The Windows helper reads up to 128 UI Automation nodes from a single
 visible window. It starts at the selected HWND, rechecks its PID, title,
-and process creation time before and after the scan, and refuses to
-observe outside an unlocked interactive desktop. It skips password
+and process creation time before and after the scan. Preview.4 checks the
+input desktop but can still read a selected window behind the Windows
+lock screen. Starting with preview.5, the server requires Windows observer
+protocol 6. Replace both executables together. The helper requires an
+active session that Windows explicitly reports as unlocked. Each tree
+scan has a three-second budget; a partial tree cannot authorize actions.
+The helper skips password
 controls, offscreen and cross-process subtrees, and does not read
 editable values or text-provider content. Visible labels are still
 untrusted input and may contain information from the app.
@@ -428,6 +448,16 @@ disabled controls.
 $env:MAKC_WINDOWS_OBSERVER_TEST_DIR = (Resolve-Path dist).Path
 $env:MAKC_WINDOWS_OBSERVER_TEST_SCREENSHOT = '1'
 go -C examples/playground/mcp test -run '^TestWindows(Stdio|OwnedModal)' -count=1 -v ./cmd/makc-desktop-mcp
+```
+
+For the separate lock check, run this from a terminal in an **already
+locked** Windows session (for example via Parallels Tools). Set the path
+to the extracted package. The test only uses the test process and an
+invalid window identity. It neither locks the session nor sends input.
+
+```powershell
+$env:MAKC_WINDOWS_LOCKED_TEST_DIR = (Resolve-Path dist).Path
+go -C examples/playground/mcp test -run '^TestWindowsLockedSession$' -count=1 -v ./cmd/makc-desktop-mcp
 ```
 
 In an English Windows desktop session, the optional system dialog tests

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	windowsObserverProtocol = "makc-observe-windows-protocol 5"
+	windowsObserverProtocol = "makc-observe-windows-protocol 6"
 	windowsObserverTimeout  = 10 * time.Second
 )
 
@@ -40,7 +40,10 @@ type windowsObservation struct {
 }
 
 func callWindowsObserver(ctx context.Context, helper string, input []byte, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, windowsObserverTimeout)
+	if len(args) == 0 {
+		return nil, errors.New("missing Windows observer command")
+	}
+	ctx, cancel := context.WithTimeout(ctx, helperTimeout(args[0]))
 	defer cancel()
 	cmd := observerCommand(ctx, helper, args...)
 	if input != nil {
@@ -48,10 +51,11 @@ func callWindowsObserver(ctx context.Context, helper string, input []byte, args 
 	}
 	out, diagnostic := &limitedOutput{limit: maxHelperBytes}, &limitedOutput{limit: 1024}
 	cmd.Stdout, cmd.Stderr = out, diagnostic
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
 		// Native diagnostics for a text write could include the submitted value.
 		if msg, ok := strings.CutPrefix(strings.TrimSpace(diagnostic.buf.String()), "makc-observe-windows: "); ok && args[0] != "--set-text" {
 			return nil, errors.New(msg)
@@ -134,6 +138,9 @@ func newWindowsServer(helper string, selected windowSelection, options windowsOp
 		}
 		out, err := decodeWindowsObservation(data, selected, options)
 		if err != nil {
+			return nil, windowsSnapshot{}, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, windowsSnapshot{}, err
 		}
 		actionView := observation{

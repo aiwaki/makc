@@ -140,7 +140,7 @@ final class TextObservationFixture: NSObject, NSApplicationDelegate, NSWindowDel
         } else if savePanel != nil {
             message = "Save dialog open"
         } else if let saveResult {
-            message = saveResult == .cancel ? "Save canceled" : "Unexpected save result"
+            message = saveResult == .cancel && matchesFixtureText ? "Save canceled" : "Unexpected save result"
         } else if let sheetResult {
             switch sheetResult {
             case .alertFirstButtonReturn: message = "Fixture sheet accepted"

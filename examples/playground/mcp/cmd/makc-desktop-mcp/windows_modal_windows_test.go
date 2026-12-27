@@ -85,11 +85,16 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 		}
 		return r
 	}
-	observe := func(s *mcp.ClientSession) windowsSnapshot {
+	observe := func(s *mcp.ClientSession, transitioning bool) windowsSnapshot {
 		t.Helper()
 		r := call(s, "makc_observe", struct{}{})
 		if r.IsError {
-			t.Fatal(r.Content[0].(*mcp.TextContent).Text)
+			msg := r.Content[0].(*mcp.TextContent).Text
+			if transitioning && msg == "The owned modal dialog changed or is no longer active. Observe the window again." {
+				t.Log("modal changed during capture; waiting for a fresh observation")
+				return windowsSnapshot{}
+			}
+			t.Fatal(msg)
 		}
 		if s == session {
 			if len(r.Content) != 2 {
@@ -132,11 +137,11 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 		}
 		return edit
 	}
-	wait := func(ready func(windowsSnapshot) bool) windowsSnapshot {
+	wait := func(transitioning bool, ready func(windowsSnapshot) bool) windowsSnapshot {
 		t.Helper()
 		var out windowsSnapshot
-		for until := time.Now().Add(10 * time.Second); time.Now().Before(until); {
-			out = observe(session)
+		for until := time.Now().Add(2 * helperTimeout("--observe")); time.Now().Before(until); {
+			out = observe(session, transitioning)
 			if ready(out) {
 				return out
 			}
@@ -161,25 +166,25 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 
 	if saveFolder != "" {
 		stage("fill draft")
-		draft := wait(func(o windowsSnapshot) bool {
+		draft := wait(false, func(o windowsSnapshot) bool {
 			return o.windowSelection == selected && !o.OwnedModal && ref(o, "", actionSetText).Ref != ""
 		})
 		action("makc_set_text", setTextInput{ref(draft, "", actionSetText), "makc unsaved draft"}, "verified")
 		t.Log("verified the draft in the selected window")
 	}
 	stage("open dialog")
-	root := wait(func(o windowsSnapshot) bool {
+	root := wait(false, func(o windowsSnapshot) bool {
 		return o.windowSelection == selected && !o.OwnedModal && ref(o, "Open fixture dialog", actionPress).Ref != ""
 	})
 	open := ref(root, "Open fixture dialog", actionPress)
 	action("makc_press", open, "accepted")
-	dialog := wait(func(o windowsSnapshot) bool {
+	dialog := wait(true, func(o windowsSnapshot) bool {
 		return o.OwnedModal && o.Title == dialogTitle && editRef(o).Ref != ""
 	})
 	if dialog.PID != selected.PID || dialog.StartedAt != selected.StartedAt || dialog.WindowID == selected.WindowID {
 		t.Fatalf("the observed modal left the selected process: %+v", dialog.windowSelection)
 	}
-	if o := observe(fixed); o.OwnedModal || o.windowSelection != selected || o.SnapshotID != "" || o.Focused {
+	if o := observe(fixed, false); o.OwnedModal || o.windowSelection != selected || o.SnapshotID != "" || o.Focused {
 		t.Fatalf("fixed selection followed the dialog: %+v", o)
 	}
 	expectStale(t, call(session, "makc_press", open))
@@ -195,13 +200,13 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 	}
 	stage("close dialog")
 	dialogID := dialog.windowSelection
-	dialog = wait(func(o windowsSnapshot) bool {
+	dialog = wait(false, func(o windowsSnapshot) bool {
 		return o.OwnedModal && o.windowSelection == dialogID && ref(o, closeLabel, actionPress).Ref != ""
 	})
 	close := ref(dialog, closeLabel, actionPress)
 	action("makc_press", close, "accepted")
 	stage("verify owner and cleanup")
-	wait(func(o windowsSnapshot) bool {
+	wait(true, func(o windowsSnapshot) bool {
 		if o.windowSelection != selected || o.OwnedModal || ref(o, "Open fixture dialog", actionPress).Ref == "" {
 			return false
 		}

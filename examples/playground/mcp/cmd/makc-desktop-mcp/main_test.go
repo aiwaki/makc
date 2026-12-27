@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -9,6 +10,28 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestProtocolTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		platform   string
+		translated bool
+		want       time.Duration
+	}{
+		{"darwin", false, 3 * time.Second},
+		{"darwin", true, 15 * time.Second},
+		{"windows", false, 10 * time.Second},
+		{"linux", true, 3 * time.Second},
+	} {
+		if got := protocolTimeout(tt.platform, tt.translated); got != tt.want {
+			t.Errorf("%s translated=%t: got %s, want %s", tt.platform, tt.translated, got, tt.want)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	if err := checkObserverProtocol(ctx, "must-not-run"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("caller deadline lost: %v", err)
+	}
+}
 
 func TestBoundWindowCannotBeReplaced(t *testing.T) {
 	s := windowScope{pid: 123, title: "Test"}

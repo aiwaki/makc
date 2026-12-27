@@ -356,6 +356,15 @@ func TestLiveSystemSaveSheet(t *testing.T) {
 		}
 		var receipt actionReceipt
 		parseResult(t, r, &receipt)
+		if receipt.NextTool != "makc_observe" {
+			t.Fatalf("%s: expected a fresh observation, got %q", tool, receipt.NextTool)
+		}
+		// AppKit can present the system sheet before AXPress returns. Never
+		// replay a press: both transitions must be proven by the reads below.
+		if tool == "makc_press" && receipt.Outcome == "unknown" {
+			t.Log("unconfirmed press; checking the resulting window without retrying")
+			return
+		}
 		if receipt.Outcome != want {
 			t.Fatalf("%s outcome = %q, want %q", tool, receipt.Outcome, want)
 		}
@@ -390,7 +399,7 @@ func TestLiveSystemSaveSheet(t *testing.T) {
 	cancel := findRef(sheet, "Cancel", actionPress)
 	checkAction("makc_press", cancel, "accepted")
 	back := f.waitForLabel("Save canceled", "Unexpected save result")
-	if back.WindowID != owner.WindowID || findRef(back, "Cancel", actionPress).Ref != "" {
+	if back.WindowID != owner.WindowID || back.StartedAt != owner.StartedAt || findRef(back, "Cancel", actionPress).Ref != "" {
 		t.Fatal("the Cancel action did not return to the selected owner window")
 	}
 	expectStale(t, f.call("makc_press", cancel))
@@ -398,5 +407,5 @@ func TestLiveSystemSaveSheet(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("expected an empty save directory after Cancel, found %d entries: %v", len(entries), err)
 	}
-	t.Log("verified exact text, a real system Save sheet, scoped Cancel, and an empty save directory")
+	t.Log("verified exact text before and after a real system Save sheet, scoped Cancel, and an empty save directory")
 }

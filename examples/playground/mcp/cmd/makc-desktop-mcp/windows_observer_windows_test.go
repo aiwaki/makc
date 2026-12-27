@@ -17,6 +17,30 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestWindowsLockedSession(t *testing.T) {
+	dir := os.Getenv("MAKC_WINDOWS_LOCKED_TEST_DIR")
+	if dir == "" {
+		t.Skip("set MAKC_WINDOWS_LOCKED_TEST_DIR in a locked session to test observer refusal")
+	}
+	helper := filepath.Join(dir, "makc-observe-windows.exe")
+	pid := strconv.Itoa(os.Getpid())
+	// No real window is needed: the session check must precede target inspection.
+	for _, args := range [][]string{
+		{"--list-windows", "--pid", pid},
+		{"--observe", "--pid", pid, "--window-id", "1", "--process-start", "1", "--title", "Test", "--image"},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), windowsObserverTimeout)
+		cmd := observerCommand(ctx, helper, args...)
+		var diagnostic bytes.Buffer
+		cmd.Stderr = &diagnostic
+		out, err := cmd.Output()
+		cancel()
+		if err == nil || len(out) != 0 || !strings.Contains(diagnostic.String(), "An unlocked interactive Windows desktop is required.") {
+			t.Errorf("%s: expected locked-session refusal, got %v and %d output bytes", args[0], err, len(out))
+		}
+	}
+}
+
 func TestWindowsStdio(t *testing.T) {
 	dir := os.Getenv("MAKC_WINDOWS_OBSERVER_TEST_DIR")
 	if dir == "" {
@@ -87,8 +111,13 @@ func testWindowsStdio(t *testing.T, dir string, withScreenshot bool) {
 	if withScreenshot {
 		wantContent = 2
 	}
+	if result.IsError && len(result.Content) == 1 {
+		if message, ok := result.Content[0].(*mcp.TextContent); ok {
+			t.Fatalf("Windows observation failed: %s", message.Text)
+		}
+	}
 	if result.IsError || len(result.Content) != wantContent {
-		t.Fatalf("unexpected observation result: %+v", result)
+		t.Fatalf("unexpected observation: isError=%t, content count=%d, want %d", result.IsError, len(result.Content), wantContent)
 	}
 	if withScreenshot {
 		attached, ok := result.Content[1].(*mcp.ImageContent)
@@ -245,7 +274,7 @@ func TestWindowsStdioActions(t *testing.T) {
 	wait := func(ready func(windowsSnapshot) bool) windowsSnapshot {
 		t.Helper()
 		var last windowsSnapshot
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		for end := time.Now().Add(2 * helperTimeout("--observe")); time.Now().Before(end); {
 			last = read()
 			if ready(last) {
 				return last

@@ -1,5 +1,36 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.5
+
+**Windows users: update both executables together.** Preview.4 could read
+the selected window behind the lock screen even though input was blocked
+by the focus check. The new helper requires an active, explicitly unlocked
+session. The server rejects older Windows helpers (protocol 6 required).
+Run `makc-desktop-mcp --check-install` after extraction.
+
+**Slow desktops.** The Intel build on Apple Silicon now allows 15 seconds
+for the Rosetta startup probe. Native macOS still uses 3 seconds and
+Windows uses 10. Prefer the native `darwin-arm64` ZIP on Apple Silicon.
+On both platforms a capture now has up to 15 seconds for the accessibility
+tree and image. Windows allows 3 seconds per tree scan. Incomplete trees
+still cannot authorize actions.
+
+**An uncertain press is not a failed press.** In a live Rosetta test,
+the system Save sheet appeared even though the press returned `unknown`.
+The tests now check the resulting window without repeating the press.
+Agents should call `makc_observe` and check the effect before acting again.
+Action deadlines remain 10 seconds, references expire within 45 seconds,
+and shorter client deadlines still apply. No new tools or permissions.
+
+This is a prerelease. Slow or changing windows may still require a fresh
+observation. Parallels on Windows ARM64 is not a physical Windows x64
+qualification; that check is still pending. macOS builds are not notarized.
+Windows can miss fast intermediate pointer positions. Linux Desktop MCP
+is out of scope and live Wayland has not been verified.
+
+[Setup and checks](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.5/examples/playground/mcp/DESKTOP.md)
+| [Windows x64 smoke kit](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.5/examples/playground/mcp/WINDOWS_SMOKE.md)
+
 ## v0.1.0-preview.4
 
 Before selecting a window, run `makc-desktop-mcp --check-install` next

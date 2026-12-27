@@ -478,7 +478,7 @@ internal static class ObserveTest
 
     private static void RunSmoke(bool withImage)
     {
-        Require(Observe("--protocol-version") == "makc-observe-windows-protocol 5", "Unexpected observer protocol.");
+        Require(Observe("--protocol-version") == "makc-observe-windows-protocol 6", "Unexpected observer protocol.");
         string title = "Makc-Live-Test-" + Guid.NewGuid().ToString("N");
         using (Process fixture = Process.Start(new ProcessStartInfo(Executable, "--fixture " + title) {
             UseShellExecute = false

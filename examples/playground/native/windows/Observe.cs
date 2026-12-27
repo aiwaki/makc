@@ -16,6 +16,7 @@ internal static class Observe
     private const int MaxWindows = 128;
     private const int MaxNodes = 128;
     private const int MaxDepth = 16;
+    private const int MaxScanMilliseconds = 3000;
     private const uint DesktopReadObjects = 1;
     private const uint GwOwner = 4;
     private const int UserObjectName = 2;
@@ -162,7 +163,7 @@ internal static class Observe
 
         private bool Exhausted
         {
-            get { return visits >= MaxNodes || clock.ElapsedMilliseconds >= 2000; }
+            get { return visits >= MaxNodes || clock.ElapsedMilliseconds >= MaxScanMilliseconds; }
         }
 
         internal void Visit(AutomationElement element, int pid, int depth)
@@ -245,7 +246,7 @@ internal static class Observe
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 1 && args[0] == "--protocol-version")
             {
-                Console.WriteLine("makc-observe-windows-protocol 5");
+                Console.WriteLine("makc-observe-windows-protocol 6");
                 return 0;
             }
             if (args.Length == 3 && args[0] == "--list-windows" && args[1] == "--pid")
@@ -387,8 +388,8 @@ internal static class Observe
                 }
             }
         }
-        if (target.Owner != null)
-            CheckTarget(target, hwnd);
+        // Even a non-modal window can be locked or replaced during capture.
+        CheckTarget(target, hwnd);
         return new {
             pid = target.pid, title = target.title, windowID = target.windowID, processStartUS = target.processStartUS,
             observedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
@@ -540,6 +541,8 @@ internal static class Observe
 
         if (candidate.RequireKeyboardFocus && !fresh.Element.Current.HasKeyboardFocus)
             throw new ObservationError("The selected text field lost keyboard focus. Observe the window again.");
+        if (!IsFresh(request))
+            throw new ObservationError("The selected window or action reference is no longer current.");
 
         if (kind == "set_text")
             return SetText(target, hwnd, bounds, fresh, request.text);
@@ -695,14 +698,46 @@ internal static class Observe
         }
     }
 
+    // The WTSINFOEXW level-1 union is 8-byte aligned on x64 and ARM64.
+    // Only read its prefix, not the user or domain names that follow it.
+    [StructLayout(LayoutKind.Explicit)]
+    private struct SessionInfoPrefix
+    {
+        [FieldOffset(0)] public uint Level;
+        [FieldOffset(12)] public int State;
+        [FieldOffset(16)] public int Flags;
+    }
+
+    private static bool SessionUnlocked()
+    {
+        const int CurrentSession = -1, SessionInfoEx = 25, Active = 0, Unlocked = 1;
+        IntPtr data;
+        int size;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, CurrentSession, SessionInfoEx, out data, out size))
+            return false;
+        try
+        {
+            if (data == IntPtr.Zero || size < Marshal.SizeOf(typeof(SessionInfoPrefix)))
+                return false;
+            var info = (SessionInfoPrefix)Marshal.PtrToStructure(data, typeof(SessionInfoPrefix));
+            return info.Level == 1 && info.State == Active && info.Flags == Unlocked;
+        }
+        finally
+        {
+            if (data != IntPtr.Zero)
+                WTSFreeMemory(data);
+        }
+    }
+
     private static void RequireInteractiveDesktop()
     {
+        // LockApp can cover a locked session while its input desktop is still Default.
         IntPtr input = OpenInputDesktop(0, false, DesktopReadObjects);
         try
         {
             if (input == IntPtr.Zero || ObjectName(input) != "Default" ||
                 ObjectName(GetThreadDesktop(GetCurrentThreadId())) != "Default" ||
-                ObjectName(GetProcessWindowStation()) != "WinSta0")
+                ObjectName(GetProcessWindowStation()) != "WinSta0" || !SessionUnlocked())
                 throw new ObservationError("An unlocked interactive Windows desktop is required.");
         }
         finally
@@ -749,6 +784,9 @@ internal static class Observe
     [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint threadID);
     [DllImport("user32.dll")] private static extern IntPtr GetProcessWindowStation();
     [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("wtsapi32.dll", ExactSpelling = true)] private static extern bool WTSQuerySessionInformationW(
+        IntPtr server, int session, int infoClass, out IntPtr data, out int size);
+    [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(
         IntPtr handle, int index, StringBuilder value, int bytes, out int needed);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
