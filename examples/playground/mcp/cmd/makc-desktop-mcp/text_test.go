@@ -398,5 +398,5 @@ func TestLiveSystemSaveSheet(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("expected an empty save directory after Cancel, found %d entries: %v", len(entries), err)
 	}
-	t.Log("verified exact text, a real system Save sheet, scoped Cancel, and an empty save directory")
+	t.Log("verified exact text before and after a real system Save sheet, scoped Cancel, and an empty save directory")
 }
