@@ -33,6 +33,8 @@ candidate archive (version, digest, OS build, native architecture, result):
 - Check a normal application separately from fixtures. Record unsupported
   controls or steps that required manual input. Confirm that switching
   focus or replacing the selected window prevents further actions.
+- On Windows, also check that a locked session refuses window listing and
+  observation before inspecting the requested target.
 - Include the limits of the tested platforms in the release notes.
   Windows observation can miss fast intermediate pointer positions. The
   Linux desktop observer is out of scope and live Wayland is unqualified.
@@ -56,6 +58,13 @@ are accepted in this mode. Exit code 0 and a JSON object with `version`,
 `os`, `binary_arch` and `observer_protocol` mean the bundled helper
 answered the protocol probe. This does not verify permissions, focus,
 live actions or the host CPU under emulation.
+
+On Apple Silicon, use the `darwin-arm64` ZIP. The Intel build under
+Rosetta may need extra time to start its helper. In builds after preview.4,
+only the startup protocol check allows up to 15 seconds under Rosetta,
+compared with 3 seconds on native macOS and 10 on Windows. A shorter
+client deadline still applies. This does not extend an action deadline
+or the lifetime of a snapshot. Preview.4 itself uses 3 seconds on all Macs.
 
 To build and smoke-test the preview from a checkout (Swift and Go 1.25+):
 
@@ -312,8 +321,10 @@ The prototype has no global typing, horizontal scrolling, or coordinate fallback
 
 The Windows helper reads up to 128 UI Automation nodes from a single
 visible window. It starts at the selected HWND, rechecks its PID, title,
-and process creation time before and after the scan, and refuses to
-observe outside an unlocked interactive desktop. It skips password
+and process creation time before and after the scan. Preview.4 checks the
+input desktop but can still read a selected window behind the Windows
+lock screen. Builds after preview.4 also require an active session that
+Windows explicitly reports as unlocked. The helper skips password
 controls, offscreen and cross-process subtrees, and does not read
 editable values or text-provider content. Visible labels are still
 untrusted input and may contain information from the app.
@@ -428,6 +439,16 @@ disabled controls.
 $env:MAKC_WINDOWS_OBSERVER_TEST_DIR = (Resolve-Path dist).Path
 $env:MAKC_WINDOWS_OBSERVER_TEST_SCREENSHOT = '1'
 go -C examples/playground/mcp test -run '^TestWindows(Stdio|OwnedModal)' -count=1 -v ./cmd/makc-desktop-mcp
+```
+
+For the separate lock check, run this from a terminal in an **already
+locked** Windows session (for example via Parallels Tools). Set the path
+to the extracted package. The test only uses the test process and an
+invalid window identity. It neither locks the session nor sends input.
+
+```powershell
+$env:MAKC_WINDOWS_LOCKED_TEST_DIR = (Resolve-Path dist).Path
+go -C examples/playground/mcp test -run '^TestWindowsLockedSession$' -count=1 -v ./cmd/makc-desktop-mcp
 ```
 
 In an English Windows desktop session, the optional system dialog tests
