@@ -17,6 +17,30 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestWindowsLockedSession(t *testing.T) {
+	dir := os.Getenv("MAKC_WINDOWS_LOCKED_TEST_DIR")
+	if dir == "" {
+		t.Skip("set MAKC_WINDOWS_LOCKED_TEST_DIR in a locked session to test observer refusal")
+	}
+	helper := filepath.Join(dir, "makc-observe-windows.exe")
+	pid := strconv.Itoa(os.Getpid())
+	// No real window is needed: the session check must precede target inspection.
+	for _, args := range [][]string{
+		{"--list-windows", "--pid", pid},
+		{"--observe", "--pid", pid, "--window-id", "1", "--process-start", "1", "--title", "Test", "--image"},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), windowsObserverTimeout)
+		cmd := observerCommand(ctx, helper, args...)
+		var diagnostic bytes.Buffer
+		cmd.Stderr = &diagnostic
+		out, err := cmd.Output()
+		cancel()
+		if err == nil || len(out) != 0 || !strings.Contains(diagnostic.String(), "An unlocked interactive Windows desktop is required.") {
+			t.Errorf("%s: expected locked-session refusal, got %v and %d output bytes", args[0], err, len(out))
+		}
+	}
+}
+
 func TestWindowsStdio(t *testing.T) {
 	dir := os.Getenv("MAKC_WINDOWS_OBSERVER_TEST_DIR")
 	if dir == "" {

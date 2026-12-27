@@ -695,14 +695,46 @@ internal static class Observe
         }
     }
 
+    // The WTSINFOEXW level-1 union is 8-byte aligned on x64 and ARM64.
+    // Only read its prefix, not the user or domain names that follow it.
+    [StructLayout(LayoutKind.Explicit)]
+    private struct SessionInfoPrefix
+    {
+        [FieldOffset(0)] public uint Level;
+        [FieldOffset(12)] public int State;
+        [FieldOffset(16)] public int Flags;
+    }
+
+    private static bool SessionUnlocked()
+    {
+        const int CurrentSession = -1, SessionInfoEx = 25, Active = 0, Unlocked = 1;
+        IntPtr data;
+        int size;
+        if (!WTSQuerySessionInformationW(IntPtr.Zero, CurrentSession, SessionInfoEx, out data, out size))
+            return false;
+        try
+        {
+            if (data == IntPtr.Zero || size < Marshal.SizeOf(typeof(SessionInfoPrefix)))
+                return false;
+            var info = (SessionInfoPrefix)Marshal.PtrToStructure(data, typeof(SessionInfoPrefix));
+            return info.Level == 1 && info.State == Active && info.Flags == Unlocked;
+        }
+        finally
+        {
+            if (data != IntPtr.Zero)
+                WTSFreeMemory(data);
+        }
+    }
+
     private static void RequireInteractiveDesktop()
     {
+        // LockApp can cover a locked session while its input desktop is still Default.
         IntPtr input = OpenInputDesktop(0, false, DesktopReadObjects);
         try
         {
             if (input == IntPtr.Zero || ObjectName(input) != "Default" ||
                 ObjectName(GetThreadDesktop(GetCurrentThreadId())) != "Default" ||
-                ObjectName(GetProcessWindowStation()) != "WinSta0")
+                ObjectName(GetProcessWindowStation()) != "WinSta0" || !SessionUnlocked())
                 throw new ObservationError("An unlocked interactive Windows desktop is required.");
         }
         finally
@@ -749,6 +781,9 @@ internal static class Observe
     [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint threadID);
     [DllImport("user32.dll")] private static extern IntPtr GetProcessWindowStation();
     [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("wtsapi32.dll", ExactSpelling = true)] private static extern bool WTSQuerySessionInformationW(
+        IntPtr server, int session, int infoClass, out IntPtr data, out int size);
+    [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(
         IntPtr handle, int index, StringBuilder value, int bytes, out int needed);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
