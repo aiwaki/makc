@@ -7,10 +7,54 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestRejectedTextRevokesQueuedPress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := new(mcp.ServerSession)
+		state := observations{gate: make(chan struct{}, 1), latest: &snapshot{
+			owner: owner, id: "dialog", expires: time.Now().Add(snapshotTTL),
+			elements: map[string]elementAction{
+				"name": {id: "filename", kind: actionSetText},
+				"save": {id: "submit", kind: actionPress},
+			},
+		}}
+		release := make(chan struct{})
+		var calls atomic.Int32
+		dispatch := func(_ context.Context, mode string, _ []byte) ([]byte, error) {
+			calls.Add(1)
+			if mode != "--set-text" {
+				t.Errorf("unexpected dispatch: %s", mode)
+			}
+			<-release
+			return []byte(`{"outcome":"not_sent","next_tool":"private-marker"}`), nil
+		}
+		write, press := make(chan error, 1), make(chan error, 1)
+		go func() {
+			text := "private-marker"
+			_, _, err := state.runAction(t.Context(), dispatch, owner, actionRef{"dialog", "name"}, actionSetText, actionPayload{Text: &text})
+			write <- err
+		}()
+		synctest.Wait()
+		// Save was authorized by the same snapshot, not by the outcome of the edit.
+		go func() {
+			_, _, err := state.runAction(t.Context(), dispatch, owner, actionRef{"dialog", "save"}, actionPress, actionPayload{})
+			press <- err
+		}()
+		synctest.Wait()
+		close(release)
+		if err := <-write; err == nil || !strings.Contains(err.Error(), "text was not sent") || strings.Contains(err.Error(), "private-marker") {
+			t.Fatal("expected a redacted text refusal")
+		}
+		if err := <-press; err == nil || !strings.Contains(err.Error(), "snapshot is not current") || calls.Load() != 1 {
+			t.Fatal("the queued Save action was not revoked with the text reference")
+		}
+	})
+}
 
 func TestPressRevokedOnFocusLoss(t *testing.T) {
 	var calls atomic.Int32
