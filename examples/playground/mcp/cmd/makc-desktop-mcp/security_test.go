@@ -5,11 +5,54 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestPressRevokedOnFocusLoss(t *testing.T) {
+	var calls atomic.Int32
+	state, server, client := connectActionLifecycle(t, func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+		calls.Add(1)
+		return []byte(`{"outcome":"accepted"}`), nil
+	})
+	old := rememberLifecycleButton(t, state, server)
+	if old.Ref == "" || old.SnapshotID == "" {
+		t.Fatal("focused button had no press capability")
+	}
+	// A background observation must revoke the previous snapshot, even
+	// when the window and control have not changed.
+	unlock, err := state.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	background := observation{metadata: metadata{WindowID: 1, StartedAt: 2, Focused: false}}
+	state.remember(server, &background, time.Now().Add(snapshotTTL), actionOptions{press: true})
+	unlock()
+	if background.ActionStatus != "not_focused" || background.SnapshotID != "" {
+		t.Fatalf("unexpected background authority: %+v", background.metadata)
+	}
+	rejectOld := func() {
+		t.Helper()
+		result, err := client.CallTool(t.Context(), pressArgs(old))
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectStale(t, result)
+		if calls.Load() != 0 {
+			t.Fatal("a stale press reached the native dispatcher")
+		}
+	}
+	rejectOld()
+	fresh := rememberLifecycleButton(t, state, server)
+	rejectOld()
+	requireAcceptedLifecyclePress(t, client, fresh)
+	if calls.Load() != 1 {
+		t.Fatalf("fresh press dispatched %d times", calls.Load())
+	}
+}
 
 // Exercise the actual CLI and stdio dispatch table, not just tools/list.
 // A client can call an unadvertised name directly.

@@ -86,6 +86,14 @@ internal static class ObserveTest
             RunModalFixture(args[1], null);
             return 0;
         }
+        if (args.Length == 2 && args[0] == "--classic-modal-fixture")
+        {
+            Application.EnableVisualStyles();
+            var window = new ClassicModalWindow(args[1]);
+            Application.Run();
+            GC.KeepAlive(window);
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "--owned-stock-save-fixture")
         {
             RunModalFixture(args[1], args[2]);
@@ -430,6 +438,71 @@ internal static class ObserveTest
         };
     }
 
+    private static string ShowFixtureDialog(IWin32Window owner, string title)
+    {
+        using (var dialog = new Form {
+            Text = title + " Dialog", ClientSize = new Size(320, 150), StartPosition = FormStartPosition.CenterParent
+        })
+        {
+            var edit = new TextBox { AccessibleName = "Dialog fixture text", Left = 25, Top = 25, Width = 220 };
+            var close = new Button { Text = "Close fixture dialog", Left = 25, Top = 70, Width = 180 };
+            close.Click += (s, e) => { dialog.Close(); };
+            dialog.Controls.AddRange(new Control[] { edit, close });
+            dialog.ShowDialog(owner);
+            return String.Equals(edit.Text, ExpectedText, StringComparison.Ordinal) ? "Dialog text exact" : "Dialog text different";
+        }
+    }
+
+    // WinForms Button has a different provider. Use the actual Win32 BUTTON
+    // class and count notifications, including reentrant ones during ShowDialog.
+    private sealed class ClassicModalWindow : NativeWindow
+    {
+        private readonly string title;
+        private readonly IntPtr open, status;
+        private int presses;
+
+        internal ClassicModalWindow(string title)
+        {
+            this.title = title;
+            CreateHandle(new CreateParams {
+                Caption = title, Style = 0x10cf0000, X = 100, Y = 100, Width = 520, Height = 250
+            });
+            open = Child("BUTTON", "Open fixture dialog", 25, 117);
+            status = Child("STATIC", "Fixture ready", 85, 118);
+        }
+
+        private IntPtr Child(string type, string text, int y, int id)
+        {
+            const int VisibleChild = 0x50000000;
+            var child = CreateWindowEx(0, type, text, VisibleChild, 25, y, 300, 45, Handle, new IntPtr(id),
+                IntPtr.Zero, IntPtr.Zero);
+            Require(child != IntPtr.Zero, "Could not create the classic fixture control.");
+            return child;
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            const int WmCommand = 0x111, WmDestroy = 2, BnClicked = 0;
+            if (message.Msg == WmCommand && open != IntPtr.Zero && message.LParam == open &&
+                (message.WParam.ToInt64() >> 16) == BnClicked)
+            {
+                presses++;
+                string result = presses == 1 ? ShowFixtureDialog(this, title) : null;
+                SetWindowText(status, presses == 1 ? result : "Repeated open press");
+                return;
+            }
+            if (message.Msg == WmDestroy)
+                Application.ExitThread();
+            base.WndProc(ref message);
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateWindowEx(int exStyle, string type, string caption, int style, int x, int y,
+            int width, int height, IntPtr parent, IntPtr id, IntPtr instance, IntPtr param);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool SetWindowText(IntPtr hwnd, string text);
+    }
+
     private static void RunModalFixture(string title, string saveFolder)
     {
         Application.EnableVisualStyles();
@@ -456,18 +529,7 @@ internal static class ObserveTest
                     }
                     return;
                 }
-                using (var dialog = new Form {
-                    Text = title + " Dialog", ClientSize = new Size(320, 150), StartPosition = FormStartPosition.CenterParent
-                })
-                {
-                    var edit = new TextBox { AccessibleName = "Dialog fixture text", Left = 25, Top = 25, Width = 220 };
-                    var close = new Button { Text = "Close fixture dialog", Left = 25, Top = 70, Width = 180 };
-                    close.Click += (s, e) => { dialog.Close(); };
-                    dialog.Controls.AddRange(new Control[] { edit, close });
-                    dialog.ShowDialog(form);
-                    status.Text = String.Equals(edit.Text, ExpectedText, StringComparison.Ordinal)
-                        ? "Dialog text exact" : "Dialog text different";
-                }
+                status.Text = ShowFixtureDialog(form, title);
             };
             form.Controls.AddRange(new Control[] { open, status });
             if (saveFolder != null)
@@ -478,7 +540,7 @@ internal static class ObserveTest
 
     private static void RunSmoke(bool withImage)
     {
-        Require(Observe("--protocol-version") == "makc-observe-windows-protocol 6", "Unexpected observer protocol.");
+        Require(Observe("--protocol-version") == "makc-observe-windows-protocol 7", "Unexpected observer protocol.");
         string title = "Makc-Live-Test-" + Guid.NewGuid().ToString("N");
         using (Process fixture = Process.Start(new ProcessStartInfo(Executable, "--fixture " + title) {
             UseShellExecute = false

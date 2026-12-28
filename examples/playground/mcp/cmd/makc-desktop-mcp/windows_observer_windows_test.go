@@ -265,6 +265,9 @@ func TestWindowsStdioActions(t *testing.T) {
 	}
 	find := func(out windowsSnapshot, kind actionKind) node {
 		for _, n := range out.Tree.Nodes {
+			if kind == actionPress && n.Label != "Makc fixture button" {
+				continue
+			}
 			if n.Action == kind && n.Ref != "" {
 				return n
 			}
@@ -281,8 +284,8 @@ func TestWindowsStdioActions(t *testing.T) {
 			}
 			time.Sleep(120 * time.Millisecond)
 		}
-		t.Fatalf("Windows fixture did not report the expected state: action_status=%s focused=%t nodes=%d",
-			last.ActionStatus, last.Focused, len(last.Tree.Nodes))
+		t.Fatalf("Windows fixture did not report the expected state: action_status=%s focused=%t nodes=%d pressedOnce=%t scrollRef=%t",
+			last.ActionStatus, last.Focused, len(last.Tree.Nodes), label(last, "Fixture press 1"), find(last, actionScroll).Ref != "")
 		return windowsSnapshot{}
 	}
 	receipt := func(r *mcp.CallToolResult, want string) actionReceipt {
@@ -344,7 +347,17 @@ func TestWindowsStdioActions(t *testing.T) {
 	}
 	receipt(call("makc_press", button), "accepted")
 	expectStale(t, call("makc_press", button))
-	after := wait(func(o windowsSnapshot) bool { return label(o, "Fixture press 1") && find(o, actionScroll).Ref != "" })
+	after := wait(func(o windowsSnapshot) bool {
+		if label(o, "Fixture press 2") {
+			t.Fatal("duplicate WinForms press")
+		}
+		return label(o, "Fixture press 1") && find(o, actionScroll).Ref != ""
+	})
+	// The WinForms provider may leave the child button in the foreground.
+	// The same form must still own the next action, unlike the distractor below.
+	if !after.Focused || after.windowSelection != selected || after.OwnedModal {
+		t.Fatal("the WinForms press did not preserve the selected foreground window")
+	}
 	scroll := find(after, actionScroll)
 	if scroll.ScrollPosition == nil || *scroll.ScrollPosition > 0.01 {
 		t.Fatal("the Windows fixture scroll area did not start at the top")

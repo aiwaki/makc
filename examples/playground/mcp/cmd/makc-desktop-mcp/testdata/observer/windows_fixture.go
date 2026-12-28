@@ -19,7 +19,7 @@ func runWindows() error {
 	if slices.Equal(args, []string{"--protocol-version"}) {
 		version := os.Getenv("MAKC_DESKTOP_TEST_PROTOCOL")
 		if version == "" {
-			version = "6"
+			version = "7"
 		}
 		fmt.Fprintln(os.Stdout, "makc-observe-windows-protocol", version)
 		return nil
