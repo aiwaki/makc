@@ -193,6 +193,18 @@ func startWindowsFixture(t *testing.T, ctx context.Context, dir, title string, f
 	return nil, windowSelection{}
 }
 
+func expectTextNotSent(t *testing.T, r *mcp.CallToolResult) {
+	t.Helper()
+	if !r.IsError || len(r.Content) != 1 {
+		t.Fatal("expected a refusal before the text write")
+	}
+	msg, ok := r.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(msg.Text, "text was not sent") || !strings.Contains(msg.Text, "makc_observe") ||
+		strings.Contains(msg.Text, "fixture-only") || strings.Contains(msg.Text, "must-not-write") {
+		t.Fatal("missing or unsafe pre-dispatch diagnostic")
+	}
+}
+
 func TestWindowsStdioActions(t *testing.T) {
 	dir := os.Getenv("MAKC_WINDOWS_OBSERVER_TEST_DIR")
 	if dir == "" {
@@ -372,6 +384,27 @@ func TestWindowsStdioActions(t *testing.T) {
 	})
 	button = actionRef{atEnd.SnapshotID, find(atEnd, actionPress).Ref}
 
+	// Each action consumes its snapshot, so keep the text probe in a
+	// separate session. Both refs must be valid before focus moves.
+	editClient := mcp.NewClient(&mcp.Implementation{Name: "makc-text-focus-test", Version: "1"}, nil)
+	editCmd := observerCommand(ctx, filepath.Join(dir, "makc-desktop-mcp.exe"), "--window-file", selectionPath, "--allow-set-text")
+	editSession, err := editClient.Connect(ctx, &mcp.CommandTransport{Command: editCmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer editSession.Close()
+	field := &liveFixture{t: t, ctx: ctx, session: editSession}
+	var focusedEdit windowsSnapshot
+	observedEdit := field.call("makc_observe", struct{}{})
+	if observedEdit.IsError {
+		t.Fatal("could not observe the text field before switching focus")
+	}
+	parseResult(t, observedEdit, &focusedEdit)
+	edit = actionRef{focusedEdit.SnapshotID, find(focusedEdit, actionSetText).Ref}
+	if focusedEdit.windowSelection != selected || edit.Ref == "" || edit.SnapshotID == "" {
+		t.Fatal("expected a fresh text reference before switching focus")
+	}
+
 	distractor, top := startWindowsFixture(t, ctx, dir, "Makc-Live-Distractor-"+filepath.Base(t.TempDir()))
 	helper := filepath.Join(dir, "makc-observe-windows.exe")
 	var focused bool
@@ -400,6 +433,9 @@ func TestWindowsStdioActions(t *testing.T) {
 		t.Fatalf("action was not rejected when the selected fixture lost focus: %+v", rejected)
 	}
 	expectStale(t, call("makc_press", button))
+	write := setTextInput{edit, "must-not-write"}
+	expectTextNotSent(t, field.call("makc_set_text", write))
+	expectStale(t, field.call("makc_set_text", write))
 	if err := distractor.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

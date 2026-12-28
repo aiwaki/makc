@@ -51,7 +51,7 @@ a window or requesting permissions. Starting with `0.1.0-preview.3`, the
 macOS server requires observer protocol 3. Replace both executables
 when upgrading.
 
-Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.6).
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.7).
 Run `./makc-desktop-mcp --check-install` on macOS or
 `.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
 are accepted in this mode. Exit code 0 and a JSON object with `version`,
@@ -228,7 +228,13 @@ field. `unverified` means the write was accepted but the resulting value
 could not be confirmed, and `unknown` means the write outcome is unknown.
 The receipt never returns the field's value, and native stderr from a
 text write is not forwarded. A later screenshot can still include visible
-text. Observe before retrying an ambiguous action.
+text. Never automatically repeat an ambiguous action.
+
+On Windows, a `text was not sent` error means the helper rejected the
+target before calling SetValue. The reference is consumed. Call
+`makc_observe` and check the window and field again. A timeout or
+`no confirmed action result` does **not** prove the field was unchanged;
+inspect the result before deciding what to do next.
 
 ## Scroll within one area
 
@@ -329,8 +335,9 @@ The Windows helper reads up to 128 UI Automation nodes from a single
 visible window. It starts at the selected HWND, rechecks its PID, title,
 and process creation time before and after the scan. Preview.4 checks the
 input desktop but can still read a selected window behind the Windows
-lock screen. Preview.5 introduced the session check in protocol 6. Current
-builds require protocol 7 for single dispatch on classic push buttons.
+lock screen. Preview.5 introduced the session check in protocol 6.
+Protocol 7 added single dispatch on classic push buttons. Current builds
+require protocol 8 to distinguish a rejected text target from a lost reply.
 Replace both executables together. The helper requires an
 active session that Windows explicitly reports as unlocked. Each tree
 scan has a three-second budget; a partial tree cannot authorize actions.

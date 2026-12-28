@@ -53,8 +53,8 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 	env := append(os.Environ(), "MAKC_DESKTOP_TEST_OS=windows", "MAKC_DESKTOP_PROTOCOL_FIXTURE="+dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	// Protocol 5 lacks the session-lock check; 6 can double-press a classic button.
-	for _, version := range []string{"5", "6"} {
+	// Protocol 7 cannot distinguish a pre-dispatch refusal from a lost reply.
+	for _, version := range []string{"5", "6", "7"} {
 		mismatch := observerCommand(ctx, binary, args...)
 		mismatch.Env = append(append([]string(nil), env...), "MAKC_DESKTOP_TEST_PROTOCOL="+version)
 		if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
@@ -125,12 +125,16 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 	}
 	expectStale(t, call("makc_set_text", setTextInput{ref, "must not dispatch"}))
 	ref = observe()
+	rejected := call("makc_set_text", setTextInput{ref, "fixture-only rejected"})
+	expectTextNotSent(t, rejected)
+	expectStale(t, call("makc_set_text", setTextInput{ref, "must not dispatch"}))
+	ref = observe()
 	failure := call("makc_set_text", setTextInput{ref, "fixture-only secret"})
 	if !failure.IsError || len(failure.Content) != 1 {
 		t.Fatal("expected a redacted Windows action error")
 	}
 	if diagnostic := failure.Content[0].(*mcp.TextContent).Text; strings.Contains(diagnostic, "fixture-only secret") ||
-		!strings.Contains(diagnostic, "observe again") {
+		!strings.Contains(diagnostic, "no confirmed action result") || !strings.Contains(diagnostic, "observe again") {
 		t.Fatalf("unexpected Windows action diagnostic: %s", diagnostic)
 	}
 	ref = observe()

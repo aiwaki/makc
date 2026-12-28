@@ -1,5 +1,40 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.7
+
+**Windows: replace both executables together.** The server requires
+helper protocol 8. Run `makc-desktop-mcp --check-install` after extraction.
+
+**Did the write start?** In preview.6, losing focus between observation
+and `makc_set_text` could look like a lost reply. Windows now reports
+`text was not sent` when the helper rejects the target before invoking
+SetValue. The reference is spent. Call `makc_observe` and check the
+window and field again. The error never includes the requested text.
+
+Timeouts and lost replies remain ambiguous. A provider exception still
+returns `unknown`, and an accepted write without exact readback returns
+`unverified`. Nothing retries a write or takes focus back.
+
+**Regression checks.** The Windows tests cover focus moving to another
+window or the search box in Save As. The x64 smoke test now uses the
+file-name reference immediately and checks the owner after readback.
+
+**Known limitation: Windows can still lose focus.** Under load on a
+physical Windows 11 x64 PC, the local candidate verified all 31 text
+writes attempted across 16 interactive scenarios. Only 15 scenarios
+completed: one Save As dialog lost focus before the file-name write.
+With a separate console-free test launcher, only 1 of 8 scenarios
+completed. The other seven reported `not_focused` before the first
+write. Keep the target in the foreground. If focus changes, check the
+window again with `makc_observe` before choosing a new reference.
+
+This is a prerelease. macOS builds are not notarized. Windows can miss
+fast intermediate pointer positions. Linux Desktop MCP is out of scope.
+**Live Wayland has not been verified.**
+
+[Setup and checks](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.7/examples/playground/mcp/DESKTOP.md)
+| [Windows x64 smoke kit](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.7/examples/playground/mcp/WINDOWS_SMOKE.md)
+
 ## v0.1.0-preview.6
 
 **Windows: replace both executables together.** The server now requires

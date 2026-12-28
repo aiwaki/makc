@@ -190,10 +190,8 @@ func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress 
 	if dialog.PID != selected.PID || dialog.StartedAt != selected.StartedAt || dialog.WindowID == selected.WindowID {
 		t.Fatalf("the observed modal left the selected process: %+v", dialog.windowSelection)
 	}
-	if o := observe(fixed, false); o.OwnedModal || o.windowSelection != selected || o.SnapshotID != "" || o.Focused {
-		t.Fatalf("fixed selection followed the dialog: %+v", o)
-	}
-	expectStale(t, call(session, "makc_press", open))
+	// Use the original field ref immediately. A separate owner scan here
+	// can leave the ref out of date by the time the write starts.
 	stage("edit dialog field")
 	action("makc_set_text", setTextInput{editRef(dialog), text}, "verified")
 	if saveFolder != "" {
@@ -204,6 +202,10 @@ func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress 
 		}
 		t.Log("verified the system Save dialog and exact Unicode file name")
 	}
+	if o := observe(fixed, false); o.OwnedModal || o.windowSelection != selected || o.SnapshotID != "" || o.Focused {
+		t.Fatalf("fixed selection followed the dialog: %+v", o)
+	}
+	expectStale(t, call(session, "makc_press", open))
 	stage("close dialog")
 	dialogID := dialog.windowSelection
 	dialog = wait(false, func(o windowsSnapshot) bool {

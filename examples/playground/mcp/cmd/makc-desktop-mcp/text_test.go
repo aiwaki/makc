@@ -18,6 +18,52 @@ import (
 
 const fixtureText = "Cafe\u0301 \u03bb \U0001f680"
 
+func TestSetTextFailureBoundaries(t *testing.T) {
+	for _, tt := range []struct {
+		name, raw, message, outcome string
+		err                         error
+	}{
+		{name: "before dispatch", raw: `{"outcome":"not_sent"}`, message: "text was not sent"},
+		{name: "timeout", err: context.DeadlineExceeded, message: "no confirmed action result"},
+		{name: "transport error wins", raw: `{"outcome":"not_sent"}`, err: context.Canceled, message: "no confirmed action result"},
+		{name: "invalid receipt", raw: `{"outcome":"not_sent","position":1}`, message: "invalid native scroll position"},
+		{name: "provider threw", raw: `{"outcome":"unknown"}`, outcome: "unknown"},
+		{name: "readback failed", raw: `{"outcome":"unverified"}`, outcome: "unverified"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := new(mcp.ServerSession)
+			state := observations{gate: make(chan struct{}, 1), latest: &snapshot{
+				id: "snapshot", owner: owner, expires: time.Now().Add(time.Minute),
+				elements: map[string]elementAction{"field": {id: "edit", kind: actionSetText}},
+			}}
+			calls := 0
+			dispatch := func(_ context.Context, mode string, _ []byte) ([]byte, error) {
+				calls++
+				if mode != "--set-text" {
+					t.Fatalf("unexpected command %s", mode)
+				}
+				return []byte(tt.raw), tt.err
+			}
+			run := func() (actionReceipt, error) {
+				text := fixtureText
+				_, receipt, err := state.runAction(t.Context(), dispatch, owner, actionRef{"snapshot", "field"}, actionSetText, actionPayload{Text: &text})
+				return receipt, err
+			}
+			got, err := run()
+			if tt.message != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.message) || strings.Contains(err.Error(), fixtureText) || (tt.err != nil && !errors.Is(err, tt.err)) {
+					t.Fatalf("unexpected rejection: %v", err)
+				}
+			} else if err != nil || got.Outcome != tt.outcome || got.NextTool != "makc_observe" {
+				t.Fatalf("unexpected receipt: %+v (%v)", got, err)
+			}
+			if _, err := run(); err == nil || !strings.Contains(err.Error(), "snapshot is not current") || calls != 1 {
+				t.Fatalf("consumed text ref was replayed: %v, calls=%d", err, calls)
+			}
+		})
+	}
+}
+
 func TestSetTextRejectsInvalidUTF8(t *testing.T) {
 	raw := []byte(`{"snapshot_id":"id","ref":"ref","text":"` + "\xff" + `"}`)
 	if err := validateTextArguments(raw); err == nil || !strings.Contains(err.Error(), "Unicode") {

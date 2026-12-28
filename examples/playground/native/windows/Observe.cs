@@ -247,7 +247,7 @@ internal static class Observe
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 1 && args[0] == "--protocol-version")
             {
-                Console.WriteLine("makc-observe-windows-protocol 7");
+                Console.WriteLine("makc-observe-windows-protocol 8");
                 return 0;
             }
             if (args.Length == 3 && args[0] == "--list-windows" && args[1] == "--pid")
@@ -298,7 +298,7 @@ internal static class Observe
                     throw new ObservationError("Text replacement is not enabled.");
                 var request = ReadActionRequest();
                 string kind = args[0] == "--set-text" ? "set_text" : args[0].Substring(2);
-                Write(Perform(ResolveTarget(target, followOwnedModal), kind, offerEdit, request));
+                Write(Perform(target, followOwnedModal, kind, offerEdit, request));
             }
             return 0;
         }
@@ -553,7 +553,8 @@ internal static class Observe
         return accessible;
     }
 
-    private static object Perform(Target target, string kind, bool offerEdit, ActionRequest request)
+    private static Candidate PrepareAction(Target target, string kind, bool offerEdit, ActionRequest request,
+        out Rect bounds, out Accessibility.IAccessible classic)
     {
         if (request == null || request.windowID != target.windowID || request.processStartUS != target.processStartUS ||
             !String.Equals(request.modalTitle, target.Owner == null ? null : target.title, StringComparison.Ordinal) ||
@@ -566,13 +567,13 @@ internal static class Observe
 
         IntPtr hwnd = new IntPtr(unchecked((int)target.windowID));
         CheckForeground(target, hwnd);
-        Rect bounds = WindowBounds(hwnd);
+        bounds = WindowBounds(hwnd);
         Scan scan = ReadTree(target, hwnd, bounds, true, offerEdit);
         Candidate candidate;
         if (scan.Truncated || scan.Fingerprint() != request.fingerprint ||
             !scan.Candidates.TryGetValue(request.elementID, out candidate) || candidate.Kind != kind)
             throw new ObservationError("The accessibility tree or control changed. Observe the window again.");
-        var classic = kind == "press" ? ClassicButton(candidate, hwnd, target.pid) : null;
+        classic = kind == "press" ? ClassicButton(candidate, hwnd, target.pid) : null;
         Candidate fresh = DescribeAction(candidate.Element, target.pid, bounds, offerEdit);
         if (!candidate.Matches(fresh) || !bounds.Equals(WindowBounds(hwnd)) || !IsFresh(request))
             throw new ObservationError("The control moved or changed. Observe the window again.");
@@ -582,9 +583,30 @@ internal static class Observe
             throw new ObservationError("The selected text field lost keyboard focus. Observe the window again.");
         if (!IsFresh(request))
             throw new ObservationError("The selected window or action reference is no longer current.");
+        return fresh;
+    }
+
+    private static object Perform(Target root, bool followOwnedModal, string kind, bool offerEdit, ActionRequest request)
+    {
+        Target target;
+        Candidate fresh;
+        Rect bounds;
+        Accessibility.IAccessible classic;
+        try
+        {
+            target = ResolveTarget(root, followOwnedModal);
+            fresh = PrepareAction(target, kind, offerEdit, request, out bounds, out classic);
+        }
+        catch (ObservationError)
+        {
+            // Only a failed precondition proves that SetValue was never called.
+            if (kind != "set_text")
+                throw;
+            return new { outcome = "not_sent" };
+        }
 
         if (kind == "set_text")
-            return SetText(target, hwnd, bounds, fresh, request.text);
+            return SetText(target, new IntPtr(unchecked((int)target.windowID)), bounds, fresh, request.text);
 
         if (kind == "press")
         {
