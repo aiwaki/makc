@@ -264,6 +264,9 @@ func (s *observations) runAction(ctx context.Context, dispatch actionDispatch, o
 	if receipt.Position != nil && (kind != actionScroll || !validScrollPosition(*receipt.Position)) {
 		return nil, actionReceipt{}, errors.New("invalid native scroll position; observe again before taking another action")
 	}
+	if kind == actionSetText && receipt.Outcome == "not_sent" {
+		return nil, actionReceipt{}, errors.New("text was not sent: the window, focus or field could not be verified; observe again with makc_observe")
+	}
 	if kind == actionScroll && receipt.Outcome == "verified" {
 		if receipt.Position == nil || payload.Position == nil || math.Abs(*receipt.Position-*payload.Position) > scrollTolerance {
 			return nil, actionReceipt{}, errors.New("native scroll position does not confirm the requested position; observe again before taking another action")

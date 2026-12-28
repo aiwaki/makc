@@ -170,12 +170,19 @@ func testWindowsStockDialogSession(t *testing.T, ctx context.Context, dir, selec
 			continue
 		}
 		probeFixture("--focus-stock-search")
-		r, err := session.CallTool(ctx, &mcp.CallToolParams{
+		params := &mcp.CallToolParams{
 			Name: "makc_set_text", Arguments: setTextInput{actionRef{fresh.SnapshotID, x.Ref}, "must-not-write.txt"},
-		})
-		if err != nil || !r.IsError {
-			t.Fatalf("the old file-name ref survived a focus change: %+v (%v)", r, err)
 		}
+		r, err := session.CallTool(ctx, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectTextNotSent(t, r)
+		r, err = session.CallTool(ctx, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectStale(t, r)
 		probeFixture("--check-stock-file-name", filename)
 		t.Log("stock dialog: switching focus to its search box invalidated the file-name ref")
 		break

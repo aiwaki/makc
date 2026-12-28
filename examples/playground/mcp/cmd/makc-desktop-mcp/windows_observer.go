@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	windowsObserverProtocol = "makc-observe-windows-protocol 7"
+	windowsObserverProtocol = "makc-observe-windows-protocol 8"
 	windowsObserverTimeout  = 10 * time.Second
 )
 

@@ -19,7 +19,7 @@ func runWindows() error {
 	if slices.Equal(args, []string{"--protocol-version"}) {
 		version := os.Getenv("MAKC_DESKTOP_TEST_PROTOCOL")
 		if version == "" {
-			version = "7"
+			version = "8"
 		}
 		fmt.Fprintln(os.Stdout, "makc-observe-windows-protocol", version)
 		return nil
@@ -86,6 +86,9 @@ func runWindows() error {
 		}
 		if *input.Text == "fixture-only secret" {
 			return fmt.Errorf("could not write %q", *input.Text)
+		}
+		if *input.Text == "fixture-only rejected" {
+			return json.NewEncoder(os.Stdout).Encode(map[string]string{"outcome": "not_sent"})
 		}
 		ledger, err := os.OpenFile(filepath.Join(dir, "windows-writes.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
