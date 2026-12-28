@@ -53,12 +53,13 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 	env := append(os.Environ(), "MAKC_DESKTOP_TEST_OS=windows", "MAKC_DESKTOP_PROTOCOL_FIXTURE="+dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	mismatch := observerCommand(ctx, binary, args...)
-	// Protocol 5 predates the Windows session-lock check. Refuse that exact
-	// combination even when the binary and fixture otherwise agree.
-	mismatch.Env = append(append([]string(nil), env...), "MAKC_DESKTOP_TEST_PROTOCOL=5")
-	if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
-		t.Fatalf("incompatible helper was not rejected: %v (%s)", err, output)
+	// Protocol 5 lacks the session-lock check; 6 can double-press a classic button.
+	for _, version := range []string{"5", "6"} {
+		mismatch := observerCommand(ctx, binary, args...)
+		mismatch.Env = append(append([]string(nil), env...), "MAKC_DESKTOP_TEST_PROTOCOL="+version)
+		if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
+			t.Fatalf("incompatible helper %s was not rejected: %v (%s)", version, err, output)
+		}
 	}
 	cmd := observerCommand(ctx, binary, args...)
 	cmd.Env = env

@@ -1,5 +1,35 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.6
+
+**Windows: replace both executables together.** The server now requires
+Windows helper protocol 7. Run `makc-desktop-mcp --check-install` after
+extracting the archive to catch a mismatched pair.
+
+**One press, one dialog.** In preview.5, a single `makc_press` on a
+classic Win32 button could time out with Save As already open, then show
+another dialog after Cancel. For standard push buttons the helper now
+checks the native control against the selected window and calls its
+Microsoft Active Accessibility (MSAA) default action once. Other buttons
+still use UI Automation Invoke. There is no retry or longer timeout.
+Call `makc_observe` after a press, especially if the result is uncertain.
+
+**Focus.** A foreground child control in the same process now counts as
+focus on its top-level window. An owned dialog remains a separate target.
+The offline Windows x64 smoke test counts click notifications and checks
+that a press returns while the dialog is still open.
+
+**Verification and limits.** We tested the fix on a physical Windows 11
+x64 PC in an interactive RDP session. In the Windows Remote Desktop
+profile editor, Save As opened once, Cancel returned to the original
+draft, and no output file was created. This is a prerelease. macOS
+builds are not notarized. Windows can miss fast intermediate pointer
+positions. Linux Desktop MCP is out of scope. **Live Wayland has not
+been verified.**
+
+[Setup and checks](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.6/examples/playground/mcp/DESKTOP.md)
+| [Windows x64 smoke kit](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.6/examples/playground/mcp/WINDOWS_SMOKE.md)
+
 ## v0.1.0-preview.5
 
 **Windows users: update both executables together.** Preview.4 could read

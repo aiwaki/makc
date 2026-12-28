@@ -14,14 +14,18 @@ import (
 )
 
 func TestWindowsOwnedModal(t *testing.T) {
-	testWindowsOwnedModal(t, windowsModalDir(t), "", nil)
+	testWindowsOwnedModal(t, windowsModalDir(t), "--modal-fixture", "", nil)
+}
+
+func TestWindowsClassicModalSinglePress(t *testing.T) {
+	testWindowsOwnedModal(t, windowsModalDir(t), "--classic-modal-fixture", "", nil)
 }
 
 func TestWindowsOwnedStockDialog(t *testing.T) {
 	if os.Getenv("MAKC_WINDOWS_STOCK_DIALOG") != "1" {
 		t.Skip("set MAKC_WINDOWS_STOCK_DIALOG=1 to run the owned Windows Save dialog test")
 	}
-	testWindowsOwnedModal(t, windowsModalDir(t), t.TempDir(), nil)
+	testWindowsOwnedModal(t, windowsModalDir(t), "--owned-stock-save-fixture", t.TempDir(), nil)
 }
 
 func windowsModalDir(t *testing.T) string {
@@ -33,7 +37,7 @@ func windowsModalDir(t *testing.T) string {
 	return dir
 }
 
-func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(string)) {
+func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress func(string)) {
 	t.Helper()
 	stage := func(name string) {
 		t.Log(name)
@@ -46,11 +50,11 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 	t.Cleanup(cancel)
 	title := "Makc modal fixture " + filepath.Base(t.TempDir())
 	dialogTitle, closeLabel, doneLabel := title+" Dialog", "Close fixture dialog", "Dialog text exact"
-	fixtureArgs := []string{"--modal-fixture", title}
+	fixtureArgs := []string{mode, title}
 	text := fixtureText
 	if saveFolder != "" {
 		dialogTitle, closeLabel, doneLabel = "Makc Save Test "+title, "Cancel", "Draft intact; save canceled"
-		fixtureArgs = []string{"--owned-stock-save-fixture", title, saveFolder}
+		fixtureArgs = append(fixtureArgs, saveFolder)
 		text = "makc-owned-save-Cafe\u0301-\u03bb.txt"
 	}
 	_, selected := startWindowsFixture(t, ctx, dir, title, fixtureArgs...)
@@ -177,6 +181,8 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 		return o.windowSelection == selected && !o.OwnedModal && ref(o, "Open fixture dialog", actionPress).Ref != ""
 	})
 	open := ref(root, "Open fixture dialog", actionPress)
+	// The dialog stays open until the client receives this response and
+	// explicitly closes it. A synchronous modal press cannot pass this test.
 	action("makc_press", open, "accepted")
 	dialog := wait(true, func(o windowsSnapshot) bool {
 		return o.OwnedModal && o.Title == dialogTitle && editRef(o).Ref != ""
@@ -211,6 +217,9 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 			return false
 		}
 		for _, n := range o.Tree.Nodes {
+			if n.Label == "Repeated open press" {
+				t.Fatal("one makc_press produced multiple BN_CLICKED notifications")
+			}
 			if n.Label == doneLabel {
 				return true
 			}
@@ -218,6 +227,9 @@ func testWindowsOwnedModal(t *testing.T, dir, saveFolder string, progress func(s
 		return false
 	})
 	expectStale(t, call(session, "makc_press", close))
+	if mode == "--classic-modal-fixture" {
+		t.Log("verified one Win32 button notification and one owned dialog")
+	}
 	if saveFolder != "" {
 		files, err := os.ReadDir(saveFolder)
 		if err != nil || len(files) != 0 {

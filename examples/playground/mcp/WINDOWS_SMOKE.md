@@ -2,7 +2,7 @@
 
 This kit exercises the server and helper ZIP from the same release on
 an unlocked Windows 11 x64 desktop with English system dialogs. It uses
-a disposable Windows Forms window and the real Windows Save dialog. It
+disposable Win32 and Windows Forms windows and the real Windows Save dialog. It
 does not drive Notepad, attach to existing apps, or require RDP, Go, an
 administrator account, a compiler or an internet connection.
 
@@ -20,7 +20,10 @@ administrator account, a compiler or an internet connection.
 The launcher verifies both SHA-256 digests, extracts only the two release
 executables into a fresh temporary directory and checks their version
 and protocol. The client talks to the server over local MCP stdio.
-It verifies a draft, opens Save, checks the owned dialog and JPEG, edits
+It first presses a classic Win32 button, checks that the call returns
+while its dialog is still open, and verifies that the window received
+exactly one click notification. In a separate window it verifies a draft,
+opens Save, checks the owned dialog and JPEG, edits
 the Unicode file name, reads it back via UI Automation and presses Cancel.
 It checks that the original draft is intact, old references are rejected
 and the destination directory is empty **before** cleanup. The disposable

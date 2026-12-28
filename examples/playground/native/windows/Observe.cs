@@ -19,6 +19,7 @@ internal static class Observe
     private const int MaxScanMilliseconds = 3000;
     private const uint DesktopReadObjects = 1;
     private const uint GwOwner = 4;
+    private const uint GaRoot = 2;
     private const int UserObjectName = 2;
     private const uint QueryLimitedInformation = 0x1000;
     private const int DwmwaCloaked = 14;
@@ -246,7 +247,7 @@ internal static class Observe
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 1 && args[0] == "--protocol-version")
             {
-                Console.WriteLine("makc-observe-windows-protocol 6");
+                Console.WriteLine("makc-observe-windows-protocol 7");
                 return 0;
             }
             if (args.Length == 3 && args[0] == "--list-windows" && args[1] == "--pid")
@@ -353,7 +354,7 @@ internal static class Observe
     {
         IntPtr hwnd = new IntPtr(unchecked((int)target.windowID));
         CheckTarget(target, hwnd);
-        bool startedFocused = GetForegroundWindow() == hwnd;
+        bool startedFocused = ForegroundRoot() == hwnd;
         Rect bounds = includeImage || offerActions ? WindowBounds(hwnd) : default(Rect);
         var scan = ReadTree(target, hwnd, bounds, offerActions && startedFocused, offerEdit);
         CheckTarget(target, hwnd);
@@ -366,7 +367,7 @@ internal static class Observe
                 throw new ObservationError("The selected window moved or resized during observation. Try again.");
         }
         string fingerprint = null;
-        bool focused = GetForegroundWindow() == hwnd;
+        bool focused = ForegroundRoot() == hwnd;
         if (offerActions && startedFocused && focused && !scan.Truncated && bounds.Equals(WindowBounds(hwnd)))
         {
             if (!includeImage)
@@ -379,7 +380,7 @@ internal static class Observe
             {
                 var fresh = ReadTree(target, hwnd, bounds, true, offerEdit);
                 CheckTarget(target, hwnd);
-                focused = GetForegroundWindow() == hwnd;
+                focused = ForegroundRoot() == hwnd;
                 if (focused && !fresh.Truncated && bounds.Equals(WindowBounds(hwnd)))
                 {
                     string freshFingerprint = fresh.Fingerprint();
@@ -515,6 +516,43 @@ internal static class Observe
         return remaining > 0 && remaining <= 45000;
     }
 
+    // The managed Win32 Invoke proxy can block on a modal and deliver two
+    // BN_CLICKED notifications for one invocation. Select one provider before
+    // dispatch; never fall back to another one after attempting a press.
+    private static Accessibility.IAccessible ClassicButton(Candidate button, IntPtr window, int pid)
+    {
+        var current = button.Element.Current;
+        if (current.FrameworkId != "Win32" || current.ClassName != "Button")
+            return null;
+
+        var hwnd = new IntPtr(current.NativeWindowHandle);
+        var className = new StringBuilder(32);
+        uint owner;
+        if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != pid ||
+            GetAncestor(hwnd, GaRoot) != window || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) ||
+            GetClassName(hwnd, className, className.Capacity) == 0 || className.ToString() != "Button")
+            throw new ObservationError("The selected button changed. Observe the window again.");
+
+        const int GwlStyle = -16, BsTypeMask = 15, BsPushButton = 0, BsDefaultPushButton = 1;
+        int style = GetWindowLong(hwnd, GwlStyle);
+        int type = style & BsTypeMask;
+        if (style == 0)
+            throw new ObservationError("Could not verify the selected button.");
+        if (type != BsPushButton && type != BsDefaultPushButton)
+            return null;
+
+        const uint ObjIdClient = 0xfffffffc;
+        const int RoleSystemPushButton = 0x2b;
+        Guid iid = typeof(Accessibility.IAccessible).GUID;
+        Accessibility.IAccessible accessible;
+        IntPtr mapped;
+        if (AccessibleObjectFromWindow(hwnd, ObjIdClient, ref iid, out accessible) != 0 || accessible == null ||
+            !Object.Equals(accessible.get_accRole(0), RoleSystemPushButton) ||
+            WindowFromAccessibleObject(accessible, out mapped) != 0 || mapped != hwnd)
+            throw new ObservationError("Could not verify the selected accessible button.");
+        return accessible;
+    }
+
     private static object Perform(Target target, string kind, bool offerEdit, ActionRequest request)
     {
         if (request == null || request.windowID != target.windowID || request.processStartUS != target.processStartUS ||
@@ -534,6 +572,7 @@ internal static class Observe
         if (scan.Truncated || scan.Fingerprint() != request.fingerprint ||
             !scan.Candidates.TryGetValue(request.elementID, out candidate) || candidate.Kind != kind)
             throw new ObservationError("The accessibility tree or control changed. Observe the window again.");
+        var classic = kind == "press" ? ClassicButton(candidate, hwnd, target.pid) : null;
         Candidate fresh = DescribeAction(candidate.Element, target.pid, bounds, offerEdit);
         if (!candidate.Matches(fresh) || !bounds.Equals(WindowBounds(hwnd)) || !IsFresh(request))
             throw new ObservationError("The control moved or changed. Observe the window again.");
@@ -551,7 +590,10 @@ internal static class Observe
         {
             try
             {
-                ((InvokePattern)fresh.Pattern).Invoke();
+                if (classic != null)
+                    classic.accDoDefaultAction(0);
+                else
+                    ((InvokePattern)fresh.Pattern).Invoke();
                 return new { outcome = "accepted" };
             }
             catch (Exception)
@@ -611,10 +653,27 @@ internal static class Observe
         return new { outcome = "unverified" };
     }
 
+    // UI Automation can leave a child control in the foreground. Walk only
+    // parent links, never ownership: a modal must remain a distinct target.
+    private static IntPtr ForegroundRoot()
+    {
+        IntPtr active = GetForegroundWindow();
+        if (active == IntPtr.Zero || !IsWindowVisible(active))
+            return IntPtr.Zero;
+        IntPtr root = GetAncestor(active, GaRoot);
+        if (root == IntPtr.Zero || !IsWindowEnabled(root))
+            return IntPtr.Zero;
+        uint childPID, rootPID;
+        if (active != root && (GetWindowThreadProcessId(active, out childPID) == 0 ||
+            GetWindowThreadProcessId(root, out rootPID) == 0 || childPID != rootPID))
+            return IntPtr.Zero;
+        return root;
+    }
+
     private static void CheckForeground(Target target, IntPtr hwnd)
     {
         CheckTarget(target, hwnd);
-        if (GetForegroundWindow() != hwnd)
+        if (ForegroundRoot() != hwnd)
             throw new ObservationError("The selected window is not the foreground window.");
     }
 
@@ -640,7 +699,7 @@ internal static class Observe
             return root;
         IntPtr owner = new IntPtr(unchecked((int)root.windowID));
         CheckTarget(root, owner);
-        IntPtr foreground = GetForegroundWindow();
+        IntPtr foreground = ForegroundRoot();
         if (!IsActiveOwnedModal(owner, foreground))
             return root;
         string title = WindowTitle(foreground, root.pid);
@@ -656,7 +715,7 @@ internal static class Observe
     {
         // Modeless owned windows leave their owner enabled. Never follow indirect ownership.
         return dialog != IntPtr.Zero && dialog != owner && !IsWindowEnabled(owner) &&
-            GetWindow(dialog, GwOwner) == owner && GetForegroundWindow() == dialog;
+            GetWindow(dialog, GwOwner) == owner && ForegroundRoot() == dialog;
     }
 
     private static uint WindowID(IntPtr hwnd)
@@ -669,7 +728,7 @@ internal static class Observe
     {
         uint owner;
         if (GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != pid ||
-            GetAncestor(hwnd, 2) != hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+            GetAncestor(hwnd, GaRoot) != hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd))
             return null;
         int cloaked;
         if (DwmGetWindowAttribute(hwnd, DwmwaCloaked, out cloaked, sizeof(int)) != 0 || cloaked != 0)
@@ -776,6 +835,11 @@ internal static class Observe
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible result);
+    [DllImport("oleacc.dll")] private static extern int WindowFromAccessibleObject(Accessibility.IAccessible element, out IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int limit);

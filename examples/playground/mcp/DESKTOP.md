@@ -51,7 +51,7 @@ a window or requesting permissions. Starting with `0.1.0-preview.3`, the
 macOS server requires observer protocol 3. Replace both executables
 when upgrading.
 
-Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.5).
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.6).
 Run `./makc-desktop-mcp --check-install` on macOS or
 `.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
 are accepted in this mode. Exit code 0 and a JSON object with `version`,
@@ -329,8 +329,9 @@ The Windows helper reads up to 128 UI Automation nodes from a single
 visible window. It starts at the selected HWND, rechecks its PID, title,
 and process creation time before and after the scan. Preview.4 checks the
 input desktop but can still read a selected window behind the Windows
-lock screen. Starting with preview.5, the server requires Windows observer
-protocol 6. Replace both executables together. The helper requires an
+lock screen. Preview.5 introduced the session check in protocol 6. Current
+builds require protocol 7 for single dispatch on classic push buttons.
+Replace both executables together. The helper requires an
 active session that Windows explicitly reports as unlocked. Each tree
 scan has a three-second budget; a partial tree cannot authorize actions.
 The helper skips password
@@ -363,7 +364,7 @@ $winrt = @('Foundation', 'Graphics', 'Storage') | ForEach-Object {
 }
 & "$framework\csc.exe" /nologo /target:exe /out:dist\makc-observe-windows.exe `
   "/reference:$uia" "/reference:$types" "/reference:$runtime" `
-  "/reference:$framework\WPF\WindowsBase.dll" /reference:System.Web.Extensions.dll $winrt `
+  "/reference:$framework\WPF\WindowsBase.dll" /reference:System.Web.Extensions.dll /reference:Accessibility.dll $winrt `
   examples/playground/native/windows/Observe.cs examples/playground/native/windows/WindowCapture.cs
 go -C examples/playground/mcp build -mod=readonly `
   -o ../../../dist/makc-desktop-mcp.exe ./cmd/makc-desktop-mcp
@@ -390,12 +391,18 @@ Details tab in Task Manager). Keep both executables in the same folder.
 
 The client uses the same `--window-file` argument as macOS. By default
 it exposes only `makc_observe` with `{}`. Independently opt into
-`--allow-press` to invoke enabled buttons via UI Automation, or
+`--allow-press` to press enabled buttons identified by UI Automation, or
 `--allow-scroll` to set the vertical percentage of one scrollable
 control. Use `--allow-set-text` to replace the value of an eligible
 edit field. All use the same `snapshot_id` and `ref` inputs as macOS.
 Windows does not support pagination or global keyboard or mouse input
 through this server.
+
+For a standard Win32 push button the helper verifies the native control
+belongs to the selected window and uses its Microsoft Active Accessibility
+(MSAA) default action. Other buttons use UI Automation's Invoke pattern.
+The helper chooses one path before dispatch and never tries a second one
+if the first fails. Observe again to verify the result.
 
 With `--follow-owned-modal`, `makc_observe` can follow the foreground
 dialog directly owned by the selected window while that owner is
@@ -425,7 +432,9 @@ There is no keyboard, clipboard, or submit fallback.
 The window must be in the foreground for actions, even with screenshot
 capture enabled. The native helper checks the pinned window identity,
 the complete accessibility tree, the selected control's runtime ID and
-bounds, and the foreground window before dispatch. A scroll action
+bounds, and the foreground window before dispatch. A visible child control
+in the same process counts as focus on its top-level window. An owned
+dialog is a separate window, not a child control. A scroll action
 leaves the horizontal axis alone and checks the new vertical position.
 An accepted button press is not proof of an app-level effect; observe
 again to confirm it. Do not retry an ambiguous operation automatically.
@@ -447,7 +456,7 @@ disabled controls.
 .\dist\makc-observe-test.exe --with-image
 $env:MAKC_WINDOWS_OBSERVER_TEST_DIR = (Resolve-Path dist).Path
 $env:MAKC_WINDOWS_OBSERVER_TEST_SCREENSHOT = '1'
-go -C examples/playground/mcp test -run '^TestWindows(Stdio|OwnedModal)' -count=1 -v ./cmd/makc-desktop-mcp
+go -C examples/playground/mcp test -run '^TestWindows(Stdio|OwnedModal|ClassicModalSinglePress)' -count=1 -v ./cmd/makc-desktop-mcp
 ```
 
 For the separate lock check, run this from a terminal in an **already

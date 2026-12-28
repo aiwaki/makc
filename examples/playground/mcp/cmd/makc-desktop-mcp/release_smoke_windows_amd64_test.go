@@ -185,7 +185,13 @@ func TestWindowsReleaseSmoke(t *testing.T) {
 	t.Logf("verified SHA-256, server %s and helper protocol %s", report.Version, windowsObserverProtocol)
 	if mode != "--preflight" {
 		fmt.Println("Keep the test window in front. Do not type or press Save.")
-		testWindowsOwnedModal(t, dir, t.TempDir(), func(name string) { report.Stage = name })
+		t.Run("classic button", func(t *testing.T) {
+			testWindowsOwnedModal(t, dir, "--classic-modal-fixture", "", func(name string) { report.Stage = "classic: " + name })
+		})
+		if t.Failed() {
+			return
+		}
+		testWindowsOwnedModal(t, dir, "--owned-stock-save-fixture", t.TempDir(), func(name string) { report.Stage = name })
 	}
 	report.Stage = "complete"
 }
