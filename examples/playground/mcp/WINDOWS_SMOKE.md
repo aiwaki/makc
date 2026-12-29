@@ -37,6 +37,13 @@ Go and dependency license notices.
 
 ## Diagnostics
 
+If the test window is visible behind another app, Windows may still
+report `not_focused`. After the first such observation, the smoke client
+allows up to three seconds for a fresh observation with focus. It never
+repeats a press or text replacement. If the window stays in the background,
+the test fails and the report stage ends in `: not_focused`. Run the kit
+from an unlocked desktop where the test window can stay in front.
+
 - `makc-smoke.exe --preflight`: verify files, startup and protocol only
   (no GUI). A successful result is `PREFLIGHT_ONLY`.
 - `makc-smoke.exe --emulated`: exercise the x64 build on Windows ARM64.

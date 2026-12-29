@@ -17,6 +17,7 @@ internal static class Observe
     private const int MaxNodes = 128;
     private const int MaxDepth = 16;
     private const int MaxScanMilliseconds = 3000;
+    private const int FocusGraceMilliseconds = 400;
     private const uint DesktopReadObjects = 1;
     private const uint GwOwner = 4;
     private const uint GaRoot = 2;
@@ -355,6 +356,16 @@ internal static class Observe
         IntPtr hwnd = new IntPtr(unchecked((int)target.windowID));
         CheckTarget(target, hwnd);
         bool startedFocused = ForegroundRoot() == hwnd;
+        // Allow a brief foreground handoff only before scanning this HWND.
+        // Never activate a window or wait for focus at action dispatch.
+        if (offerActions && !startedFocused && target.Owner == null && IsWindowEnabled(hwnd))
+        {
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < FocusGraceMilliseconds && ForegroundRoot() != hwnd)
+                System.Threading.Thread.Sleep(20);
+            CheckTarget(target, hwnd);
+            startedFocused = ForegroundRoot() == hwnd;
+        }
         Rect bounds = includeImage || offerActions ? WindowBounds(hwnd) : default(Rect);
         var scan = ReadTree(target, hwnd, bounds, offerActions && startedFocused, offerEdit);
         CheckTarget(target, hwnd);
@@ -389,8 +400,13 @@ internal static class Observe
                 }
             }
         }
-        // Even a non-modal window can be locked or replaced during capture.
+        // The last identity check can itself outlive a foreground change.
         CheckTarget(target, hwnd);
+        focused = focused && ForegroundRoot() == hwnd;
+        if (target.Owner != null && (!startedFocused || !focused))
+            throw new ObservationError(ModalChanged);
+        if (!focused)
+            fingerprint = null;
         return new {
             pid = target.pid, title = target.title, windowID = target.windowID, processStartUS = target.processStartUS,
             observedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
@@ -699,6 +715,8 @@ internal static class Observe
             throw new ObservationError("The selected window is not the foreground window.");
     }
 
+    private const string ModalChanged = "The owned modal dialog changed or is no longer active. Observe the window again.";
+
     private static void CheckTarget(Target target, IntPtr hwnd)
     {
         RequireInteractiveDesktop();
@@ -711,7 +729,7 @@ internal static class Observe
             IntPtr owner = new IntPtr(unchecked((int)target.Owner.windowID));
             if (!String.Equals(WindowTitle(owner, target.pid), target.Owner.title, StringComparison.Ordinal) ||
                 !IsActiveOwnedModal(owner, hwnd))
-                throw new ObservationError("The owned modal dialog changed or is no longer active. Observe the window again.");
+                throw new ObservationError(ModalChanged);
         }
     }
 

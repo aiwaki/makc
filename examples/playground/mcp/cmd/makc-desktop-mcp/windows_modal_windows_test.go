@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/jpeg"
 	"os"
 	"path/filepath"
@@ -37,9 +38,39 @@ func windowsModalDir(t *testing.T) string {
 	return dir
 }
 
+func observeFixture(t *testing.T, ctx context.Context, s *mcp.ClientSession, image bool) (windowsSnapshot, error) {
+	t.Helper()
+	r, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "makc_observe", Arguments: struct{}{}})
+	if err != nil {
+		return windowsSnapshot{}, err
+	}
+	if r.IsError {
+		return windowsSnapshot{}, errors.New(r.Content[0].(*mcp.TextContent).Text)
+	}
+	if image {
+		if len(r.Content) != 2 {
+			return windowsSnapshot{}, errors.New("expected a screenshot and a text description")
+		}
+		img, ok := r.Content[1].(*mcp.ImageContent)
+		if !ok || img.MIMEType != "image/jpeg" {
+			return windowsSnapshot{}, errors.New("expected a scoped JPEG")
+		}
+		if _, err := jpeg.Decode(bytes.NewReader(img.Data)); err != nil {
+			return windowsSnapshot{}, err
+		}
+	} else if len(r.Content) != 1 {
+		return windowsSnapshot{}, errors.New("unexpected content in tree-only observation")
+	}
+	var out windowsSnapshot
+	parseResult(t, r, &out)
+	return out, nil
+}
+
 func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress func(string)) {
 	t.Helper()
+	var phase string
 	stage := func(name string) {
+		phase = name
 		t.Log(name)
 		if progress != nil {
 			progress(name)
@@ -89,30 +120,8 @@ func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress 
 		}
 		return r
 	}
-	observe := func(s *mcp.ClientSession, transitioning bool) windowsSnapshot {
-		t.Helper()
-		r := call(s, "makc_observe", struct{}{})
-		if r.IsError {
-			msg := r.Content[0].(*mcp.TextContent).Text
-			if transitioning && msg == "The owned modal dialog changed or is no longer active. Observe the window again." {
-				t.Log("modal changed during capture; waiting for a fresh observation")
-				return windowsSnapshot{}
-			}
-			t.Fatal(msg)
-		}
-		if s == session {
-			if len(r.Content) != 2 {
-				t.Fatal("expected a screenshot and a text description")
-			}
-			if img, ok := r.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/jpeg" {
-				t.Fatal("expected a scoped JPEG")
-			} else if _, err := jpeg.Decode(bytes.NewReader(img.Data)); err != nil {
-				t.Fatalf("invalid scoped JPEG: %v", err)
-			}
-		}
-		var out windowsSnapshot
-		parseResult(t, r, &out)
-		return out
+	read := func(ctx context.Context) (windowsSnapshot, error) {
+		return observeFixture(t, ctx, session, true)
 	}
 	ref := func(o windowsSnapshot, label string, kind actionKind) actionRef {
 		var found actionRef
@@ -145,8 +154,17 @@ func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress 
 		t.Helper()
 		var out windowsSnapshot
 		for until := time.Now().Add(2 * helperTimeout("--observe")); time.Now().Before(until); {
-			out = observe(session, transitioning)
-			if ready(out) {
+			var err error
+			out, err = readFocusedFixture(ctx, read)
+			if err != nil {
+				if errors.Is(err, errFixtureFocus) {
+					stage(phase + ": not_focused")
+				}
+				if !transitioning || err.Error() != "The owned modal dialog changed or is no longer active. Observe the window again." {
+					t.Fatal(err)
+				}
+				t.Log("modal changed during capture; waiting for a fresh observation")
+			} else if ready(out) {
 				return out
 			}
 			time.Sleep(100 * time.Millisecond)
@@ -202,7 +220,10 @@ func testWindowsOwnedModal(t *testing.T, dir, mode, saveFolder string, progress 
 		}
 		t.Log("verified the system Save dialog and exact Unicode file name")
 	}
-	if o := observe(fixed, false); o.OwnedModal || o.windowSelection != selected || o.SnapshotID != "" || o.Focused {
+	// This deliberately observes the inactive owner. Never wait for its focus.
+	if o, err := observeFixture(t, ctx, fixed, false); err != nil {
+		t.Fatal(err)
+	} else if o.OwnedModal || o.windowSelection != selected || o.SnapshotID != "" || o.Focused {
 		t.Fatalf("fixed selection followed the dialog: %+v", o)
 	}
 	expectStale(t, call(session, "makc_press", open))
