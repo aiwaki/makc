@@ -16,7 +16,7 @@ import (
 func TestRejectedTextRevokesQueuedPress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		owner := new(mcp.ServerSession)
-		state := observations{gate: make(chan struct{}, 1), latest: &snapshot{
+		state := observations{gate: make(chan struct{}, 1), check: stableSession, latest: &snapshot{
 			owner: owner, id: "dialog", expires: time.Now().Add(snapshotTTL),
 			elements: map[string]elementAction{
 				"name": {id: "filename", kind: actionSetText},

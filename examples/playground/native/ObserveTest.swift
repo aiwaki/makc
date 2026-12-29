@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @main
 struct ObserveTest {
@@ -29,7 +29,15 @@ struct ObserveTest {
         precondition(writes == 1)
     }
 
+    @MainActor
     static func main() throws {
+        let changes = SessionChanges()
+        precondition(!changes.takeChange())
+        // Local to this test process; do not lock the real desktop.
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        precondition(changes.takeChange())
+        precondition(!changes.takeChange())
         try testScrollDispatch()
         precondition(validActionText(""))
         precondition(validActionText(String(repeating: "\u{03BB}", count: 512)))

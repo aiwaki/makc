@@ -53,8 +53,8 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 	env := append(os.Environ(), "MAKC_DESKTOP_TEST_OS=windows", "MAKC_DESKTOP_PROTOCOL_FIXTURE="+dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	// Protocol 7 cannot distinguish a pre-dispatch refusal from a lost reply.
-	for _, version := range []string{"5", "6", "7"} {
+	// Older observers cannot report session transitions between requests.
+	for _, version := range []string{"5", "6", "7", "8"} {
 		mismatch := observerCommand(ctx, binary, args...)
 		mismatch.Env = append(append([]string(nil), env...), "MAKC_DESKTOP_TEST_PROTOCOL="+version)
 		if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
@@ -116,6 +116,9 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 		}
 		return actionRef{out.SnapshotID, out.Tree.Nodes[1].Ref}
 	}
+	idle := observe()
+	signalSessionChange(t, dir)
+	expectStale(t, call("makc_set_text", setTextInput{idle, "must not dispatch"}))
 	old := observe()
 	background := filepath.Join(dir, "background")
 	if err := os.WriteFile(background, nil, 0600); err != nil {

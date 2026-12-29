@@ -35,6 +35,11 @@ candidate archive (version, digest, OS build, native architecture, result):
   focus or replacing the selected window prevents further actions.
 - On Windows, also check that a locked session refuses window listing and
   observation before inspecting the requested target.
+- In an isolated test session with a reliable way back in, keep a client
+  idle through a short lock and unlock. Before its 45 seconds elapse,
+  verify the old button ref fails without changing the fixture. Verify a
+  fresh observation and action in the same process. Do not lock a remote
+  workstation you rely on to run this test.
 - Include the limits of the tested platforms in the release notes.
   Windows observation can miss fast intermediate pointer positions. The
   Linux desktop observer is out of scope and live Wayland is unqualified.
@@ -47,11 +52,11 @@ notarized; use the local build below if the downloaded binaries are
 blocked. Keep the two executables together after extraction.
 The server checks its sibling observer's
 protocol version before opening its stdio session, without attaching to
-a window or requesting permissions. Starting with `0.1.0-preview.3`, the
-macOS server requires observer protocol 3. Replace both executables
+a window or requesting permissions. Starting with `0.1.0-preview.9`, the
+macOS server requires observer protocol 4. Replace both executables
 when upgrading.
 
-Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.8).
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.9).
 Run `./makc-desktop-mcp --check-install` on macOS or
 `.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
 are accepted in this mode. Exit code 0 and a JSON object with `version`,
@@ -152,6 +157,26 @@ Unlabeled document text areas and scroll areas may receive a synthetic
 label marked `inferred_label: true`, but only when their role is unique
 in the complete tree and the element still has a unique native identifier.
 Unlabeled buttons do not get refs.
+
+## After a lock or session switch
+
+Call `makc_observe` with `{}` again, even if the same window is still in
+front. Discard old `snapshot_id`, `ref` and macOS `tree_id` values. Check the
+new window state before choosing an action. Do not replay a pending action.
+
+Starting with preview.9, the first observation starts a separate instance
+of the bundled helper in session-watch mode. It listens for macOS screen,
+workspace and sleep notifications or Windows session notifications. It
+does not capture windows or read input. It reports whether a transition
+occurred since the previous check, including while the client was idle.
+This relies on the OS delivering notifications; the native focus, lock
+and target checks still apply.
+
+The server checks before and after each observation and before dispatch.
+A reported transition invalidates prior references. A capture spanning
+the transition is discarded. If the watcher fails, the request fails
+without dispatch and the next fresh observation can start a new watcher.
+This does not undo an action that has already reached the application.
 
 ## Page through the accessibility tree
 
@@ -336,8 +361,9 @@ visible window. It starts at the selected HWND, rechecks its PID, title,
 and process creation time before and after the scan. Preview.4 checks the
 input desktop but can still read a selected window behind the Windows
 lock screen. Preview.5 introduced the session check in protocol 6.
-Protocol 7 added single dispatch on classic push buttons. Current builds
-require protocol 8 to distinguish a rejected text target from a lost reply.
+Protocol 7 added single dispatch on classic push buttons. Protocol 8
+distinguishes a rejected text target from a lost reply. Preview.9
+requires protocol 9 for session change notifications.
 Replace both executables together. The helper requires an
 active session that Windows explicitly reports as unlocked. Each tree
 scan has a three-second budget; a partial tree cannot authorize actions.
@@ -371,7 +397,8 @@ $winrt = @('Foundation', 'Graphics', 'Storage') | ForEach-Object {
 }
 & "$framework\csc.exe" /nologo /target:exe /out:dist\makc-observe-windows.exe `
   "/reference:$uia" "/reference:$types" "/reference:$runtime" `
-  "/reference:$framework\WPF\WindowsBase.dll" /reference:System.Web.Extensions.dll /reference:Accessibility.dll $winrt `
+  "/reference:$framework\WPF\WindowsBase.dll" /reference:System.Web.Extensions.dll /reference:Accessibility.dll `
+  /reference:System.Windows.Forms.dll /reference:System.Drawing.dll $winrt `
   examples/playground/native/windows/Observe.cs examples/playground/native/windows/WindowCapture.cs
 go -C examples/playground/mcp build -mod=readonly `
   -o ../../../dist/makc-desktop-mcp.exe ./cmd/makc-desktop-mcp

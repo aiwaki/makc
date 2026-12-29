@@ -26,7 +26,7 @@ func TestHelperTimeout(t *testing.T) {
 
 func TestTimedOutPressCannotBeReplayed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		state := &observations{gate: make(chan struct{}, 1)}
+		state := &observations{gate: make(chan struct{}, 1), check: stableSession}
 		session := new(mcp.ServerSession)
 		ref := rememberLifecycleButton(t, state, session)
 		calls := 0
@@ -207,7 +207,7 @@ func TestDispatchedDesktopActionRequiresFreshObservationOnCancel(t *testing.T) {
 
 func connectActionLifecycle(t *testing.T, dispatch actionDispatch) (*observations, *mcp.ServerSession, *mcp.ClientSession) {
 	t.Helper()
-	state := &observations{gate: make(chan struct{}, 1)}
+	state := &observations{gate: make(chan struct{}, 1), check: stableSession}
 	server := mcp.NewServer(&mcp.Implementation{Name: "desktop-action-lifecycle", Version: "1"}, nil)
 	addPressTool(server, dispatch, state)
 	st, ct := mcp.NewInMemoryTransports()

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	windowsObserverProtocol = "makc-observe-windows-protocol 8"
+	windowsObserverProtocol = "makc-observe-windows-protocol 9"
 	windowsObserverTimeout  = 10 * time.Second
 )
 
@@ -90,10 +90,10 @@ type windowsOptions struct {
 	followOwnedModal bool
 }
 
-func newWindowsServer(helper string, selected windowSelection, options windowsOptions) *mcp.Server {
+func newWindowsServer(helper string, selected windowSelection, options windowsOptions, check sessionCheck) *mcp.Server {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	server := mcp.NewServer(&mcp.Implementation{Name: "makc-desktop-mcp", Version: desktopVersion}, &mcp.ServerOptions{Logger: logger})
-	state := &observations{gate: make(chan struct{}, 1)}
+	state := &observations{gate: make(chan struct{}, 1), check: check}
 	target := []string{"--pid", strconv.Itoa(selected.PID), "--window-id", strconv.FormatUint(uint64(selected.WindowID), 10),
 		"--process-start", strconv.FormatUint(selected.StartedAt, 10), "--title", selected.Title}
 	if options.setText {
@@ -131,6 +131,9 @@ func newWindowsServer(helper string, selected windowSelection, options windowsOp
 		}
 		defer unlock()
 		state.latest = nil
+		if err := state.checkSession(ctx, nil); err != nil {
+			return nil, windowsSnapshot{}, err
+		}
 		expires := time.Now().Add(snapshotTTL)
 		data, err := callWindowsObserver(ctx, helper, nil, observeArgs...)
 		if err != nil {
@@ -141,6 +144,9 @@ func newWindowsServer(helper string, selected windowSelection, options windowsOp
 			return nil, windowsSnapshot{}, err
 		}
 		if err := ctx.Err(); err != nil {
+			return nil, windowsSnapshot{}, err
+		}
+		if err := state.checkSession(ctx, errSessionChanged); err != nil {
 			return nil, windowsSnapshot{}, err
 		}
 		actionView := observation{
