@@ -56,6 +56,35 @@ func TestRejectedTextRevokesQueuedPress(t *testing.T) {
 	})
 }
 
+func TestWindowsBackgroundCannotRetainActionFingerprint(t *testing.T) {
+	target := windowSelection{123, "Fixture", 456, 789}
+	options := windowsOptions{actionOptions: actionOptions{press: true}}
+	const payload = `{
+		"pid":123,"title":"Fixture","windowID":456,"processStartUS":789,
+		"observedAt":"2026-01-02T03:04:05Z","focused":%t,"actionFingerprint":%q,
+		"tree":{"nodes":[{"role":"ControlType.Window","depth":0},
+		{"role":"ControlType.Button","depth":1,"enabled":true,"action":"press","elementID":"save"}]}
+	}`
+	decode := func(focused bool, fingerprint string) (windowsObservation, error) {
+		return decodeWindowsObservation([]byte(fmt.Sprintf(payload, focused, fingerprint)), target, options)
+	}
+	fingerprint := strings.Repeat("a", 64)
+	if _, err := decode(true, fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	// Focus can change after the helper scans the button but before it replies.
+	if _, err := decode(false, fingerprint); err == nil {
+		t.Fatal("accepted a foreground fingerprint on a background window")
+	}
+	background, err := decode(false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if background.Focused || len(background.Tree.Nodes) != 2 || background.Tree.Nodes[1].Action != "" || background.Tree.Nodes[1].Ref != "" {
+		t.Fatal("background tree exposed a native action")
+	}
+}
+
 func TestPressRevokedOnFocusLoss(t *testing.T) {
 	var calls atomic.Int32
 	state, server, client := connectActionLifecycle(t, func(_ context.Context, _ string, _ []byte) ([]byte, error) {
