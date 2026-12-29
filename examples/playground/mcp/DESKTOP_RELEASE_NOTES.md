@@ -1,5 +1,38 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.8
+
+**Windows: brief focus changes.** If another window comes to the front
+just before an action-enabled `makc_observe`, the helper now waits up to
+400 ms for the selected, enabled window to return before scanning it.
+It checks the window identity again and withholds action references if
+focus is lost at the final check. The wait does not apply to a followed
+modal dialog or to action dispatch.
+
+**Windows can still lose focus.** A visible window may stay in the
+background. If you see `not_focused`, bring the intended window to the
+front, call `makc_observe` again and use a new reference. The helper
+never activates a window or replays an action. If an action's outcome
+is uncertain, check the result before deciding what to do next.
+
+**Windows x64 smoke test.** After a `not_focused` result, the test
+client allows three seconds for a fresh observation. If focus does not
+return, the report marks the failed stage with `: not_focused`.
+On a physical Windows 11 x64 PC, the local candidate passed eight
+scenarios under load. All four Save/Cancel runs left the draft intact
+and the destination empty. These were fixture tests, not live tests of
+the final release archives.
+
+Replace both Windows executables together. The helper protocol remains
+at 8. Run `makc-desktop-mcp --check-install` after extraction.
+
+This is a prerelease. macOS builds are not notarized. Windows can miss
+fast intermediate pointer positions. Linux Desktop MCP is out of scope.
+**Live Wayland has not been verified.**
+
+[Setup and checks](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.8/examples/playground/mcp/DESKTOP.md)
+| [Windows x64 smoke kit](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.8/examples/playground/mcp/WINDOWS_SMOKE.md)
+
 ## v0.1.0-preview.7
 
 **Windows: replace both executables together.** The server requires

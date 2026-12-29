@@ -116,7 +116,35 @@ func testWindowsStdioWithoutDesktop(t *testing.T, followOwnedModal bool) {
 		}
 		return actionRef{out.SnapshotID, out.Tree.Nodes[1].Ref}
 	}
+	old := observe()
+	background := filepath.Join(dir, "background")
+	if err := os.WriteFile(background, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	inactive := call("makc_observe", struct{}{})
+	if inactive.IsError {
+		t.Fatalf("background observation failed: %+v", inactive)
+	}
+	var out windowsSnapshot
+	parseResult(t, inactive, &out)
+	if out.ActionStatus != "not_focused" || out.Focused || out.OwnedModal || out.WindowID != 456 ||
+		out.SnapshotID != "" || out.ExpiresAt != nil || len(out.Tree.Nodes) != 2 {
+		t.Fatalf("unexpected background snapshot: %+v", out)
+	}
+	for _, n := range out.Tree.Nodes {
+		if n.Action != "" || n.Ref != "" {
+			t.Fatal("background observation offered an action")
+		}
+	}
+	if err := os.Remove(background); err != nil {
+		t.Fatal(err)
+	}
+	// Regaining focus must not revive the reference from before focus loss.
+	expectStale(t, call("makc_set_text", setTextInput{old, "must not dispatch"}))
 	ref := observe()
+	if ref == old {
+		t.Fatal("reused the previous action reference")
+	}
 	r := call("makc_set_text", setTextInput{ref, fixtureText})
 	var receipt actionReceipt
 	parseResult(t, r, &receipt)

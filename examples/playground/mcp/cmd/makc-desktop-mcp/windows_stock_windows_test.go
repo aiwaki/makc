@@ -81,19 +81,12 @@ func testWindowsStockDialogSession(t *testing.T, ctx context.Context, dir, selec
 	}
 	observe := func() windowsSnapshot {
 		t.Helper()
-		r := call("makc_observe", struct{}{})
-		if withScreenshot {
-			if len(r.Content) != 2 {
-				t.Fatal("the dialog observation did not include its screenshot")
-			}
-			if img, ok := r.Content[1].(*mcp.ImageContent); !ok || img.MIMEType != "image/jpeg" || len(img.Data) == 0 {
-				t.Fatal("the dialog image is not a JPEG")
-			}
-		} else if len(r.Content) != 1 {
-			t.Fatal("the tree-only observation included unexpected content")
+		out, err := readFocusedFixture(ctx, func(ctx context.Context) (windowsSnapshot, error) {
+			return observeFixture(t, ctx, session, withScreenshot)
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		var out windowsSnapshot
-		parseResult(t, r, &out)
 		if out.windowSelection != selected {
 			t.Fatal("the observation changed its target window")
 		}

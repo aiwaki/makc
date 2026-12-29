@@ -49,13 +49,19 @@ func runWindows() error {
 		if err := jpeg.Encode(&thumbnail, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
 			return err
 		}
+		focused := true
+		if _, err := os.Stat(filepath.Join(dir, "background")); err == nil {
+			// A background owner cannot have an active owned modal.
+			window, title, ownedModal = 456, "Protocol Fixture", false
+			focused, fingerprint = false, ""
+		}
 		if _, err := os.Stat(filepath.Join(dir, "replacement")); err == nil {
 			window++
 			ownedModal = false
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{
 			"pid": 123, "windowID": window, "processStartUS": 789, "title": title, "owned_modal": ownedModal,
-			"focused": true, "observedAt": time.Now(), "actionFingerprint": fingerprint,
+			"focused": focused, "observedAt": time.Now(), "actionFingerprint": fingerprint,
 			"tree": map[string]any{"truncated": false, "nodes": []map[string]any{
 				{"role": "ControlType.Window", "label": "Protocol Fixture", "enabled": true, "depth": 0},
 				{"role": "ControlType.Edit", "label": "Plain field", "enabled": true, "depth": 1,

@@ -51,7 +51,7 @@ a window or requesting permissions. Starting with `0.1.0-preview.3`, the
 macOS server requires observer protocol 3. Replace both executables
 when upgrading.
 
-Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.7).
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.8).
 Run `./makc-desktop-mcp --check-install` on macOS or
 `.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
 are accepted in this mode. Exit code 0 and a JSON object with `version`,
@@ -437,7 +437,14 @@ control's identity and structure, not the contents before the write.
 There is no keyboard, clipboard, or submit fallback.
 
 The window must be in the foreground for actions, even with screenshot
-capture enabled. The native helper checks the pinned window identity,
+capture enabled. When actions are enabled, `makc_observe` allows up to
+400 ms for the selected, enabled window to regain the foreground before
+scanning it. This wait does not apply to a followed modal dialog or to
+action dispatch. The helper never brings a window to the front.
+If you get `not_focused`, bring the window forward and observe again.
+The previous references are no longer valid.
+
+The native helper checks the pinned window identity,
 the complete accessibility tree, the selected control's runtime ID and
 bounds, and the foreground window before dispatch. A visible child control
 in the same process counts as focus on its top-level window. An owned
