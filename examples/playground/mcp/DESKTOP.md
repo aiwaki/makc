@@ -51,7 +51,7 @@ a window or requesting permissions. Starting with `0.1.0-preview.3`, the
 macOS server requires observer protocol 3. Replace both executables
 when upgrading.
 
-Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.7).
+Verify the SHA-256 file before extracting a [Desktop preview](https://github.com/aiwaki/makc/releases/tag/makc-desktop-mcp-v0.1.0-preview.8).
 Run `./makc-desktop-mcp --check-install` on macOS or
 `.\makc-desktop-mcp.exe --check-install` in PowerShell. No other flags
 are accepted in this mode. Exit code 0 and a JSON object with `version`,
