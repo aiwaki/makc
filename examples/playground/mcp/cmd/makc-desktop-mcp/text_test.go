@@ -32,7 +32,7 @@ func TestSetTextFailureBoundaries(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			owner := new(mcp.ServerSession)
-			state := observations{gate: make(chan struct{}, 1), latest: &snapshot{
+			state := observations{gate: make(chan struct{}, 1), check: stableSession, latest: &snapshot{
 				id: "snapshot", owner: owner, expires: time.Now().Add(time.Minute),
 				elements: map[string]elementAction{"field": {id: "edit", kind: actionSetText}},
 			}}
@@ -75,7 +75,7 @@ func TestSetTextScopeAndArguments(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	st, ct := mcp.NewInMemoryTransports()
-	server := newServer(&windowScope{pid: 123, title: "Test", helper: "must-not-run"}, actionOptions{setText: true})
+	server := newServer(&windowScope{pid: 123, title: "Test", helper: "must-not-run"}, actionOptions{setText: true}, nil)
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)

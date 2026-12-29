@@ -77,7 +77,7 @@ func TestObserveDoesNotExposeTargetArguments(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	st, ct := mcp.NewInMemoryTransports()
-	server := newServer(&windowScope{pid: 123, title: "Test", helper: "must-not-run"}, actionOptions{})
+	server := newServer(&windowScope{pid: 123, title: "Test", helper: "must-not-run"}, actionOptions{}, nil)
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)

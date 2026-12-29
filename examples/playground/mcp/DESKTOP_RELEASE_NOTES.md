@@ -1,5 +1,34 @@
 # makc Desktop MCP release notes
 
+## v0.1.0-preview.9
+
+**A lock can invalidate a reference before its 45 seconds are up.**
+In preview.8 on macOS, a client that made no calls while the screen was
+locked could still press a button after unlock. The same window was back
+in front, its controls looked identical, and the old reference had not
+expired. We confirmed the press in a disposable test window.
+
+**What changed.** The server now listens for session transitions between
+calls. A reported transition revokes old press, text and scroll references
+and macOS tree pages. If the session changes during capture, the server
+discards the result. If the watcher stops responding, the pending action
+does not run. After unlocking, call `makc_observe` with `{}`, inspect the
+window again and use only fresh references. Never retry an uncertain
+action automatically.
+
+**Upgrade both executables.** The macOS observer now speaks protocol 4
+and the Windows observer protocol 9. Run `makc-desktop-mcp --check-install`
+after extraction. It checks compatibility, not notification delivery.
+
+This is a prerelease. The macOS regression was exercised using synthetic
+notifications, not a real lock cycle on this build. Live Windows lock
+recovery remains unverified. Windows can still lose focus and miss fast
+pointer positions. macOS builds are not notarized. Linux Desktop MCP is
+out of scope. **Live Wayland has not been verified.**
+
+[Setup and checks](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.9/examples/playground/mcp/DESKTOP.md)
+| [Windows x64 smoke kit](https://github.com/aiwaki/makc/blob/makc-desktop-mcp-v0.1.0-preview.9/examples/playground/mcp/WINDOWS_SMOKE.md)
+
 ## v0.1.0-preview.8
 
 **Windows: brief focus changes.** If another window comes to the front

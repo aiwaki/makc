@@ -81,7 +81,7 @@ func TestWindowsTextRequiresOptInAndSingleLine(t *testing.T) {
 	defer cancel()
 	server := newWindowsServer("must-not-run", windowSelection{123, "Fixture", 456, 789}, windowsOptions{
 		actionOptions: actionOptions{setText: true},
-	})
+	}, nil)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, serverTransport, nil)
 	if err != nil {

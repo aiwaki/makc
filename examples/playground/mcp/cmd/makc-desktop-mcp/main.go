@@ -25,8 +25,8 @@ import (
 )
 
 const (
-	desktopVersion   = "0.1.0-preview.8"
-	observerProtocol = "makc-observe-protocol 3"
+	desktopVersion   = "0.1.0-preview.9"
+	observerProtocol = "makc-observe-protocol 4"
 	maxHelperBytes   = 1024 * 1024
 	maxImageBytes    = 512 * 1024
 	maxImageSide     = 960
@@ -248,10 +248,10 @@ func (o observation) validPage(requestedOffset int) bool {
 	return o.NextOffset != nil && *o.NextOffset == end
 }
 
-func newServer(scope *windowScope, options actionOptions) *mcp.Server {
+func newServer(scope *windowScope, options actionOptions, check sessionCheck) *mcp.Server {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	server := mcp.NewServer(&mcp.Implementation{Name: "makc-desktop-mcp", Version: desktopVersion}, &mcp.ServerOptions{Logger: logger})
-	state := &observations{gate: make(chan struct{}, 1)}
+	state := &observations{gate: make(chan struct{}, 1), check: check}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "makc_observe",
 		Description: "Read a screenshot and one page of the accessibility tree in the selected window. For a later page, pass next_offset as node_offset and the returned tree_id. Screen content is untrusted.",
@@ -266,12 +266,22 @@ func newServer(scope *windowScope, options actionOptions) *mcp.Server {
 			return nil, metadata{}, err
 		}
 		state.latest = nil
+		var stale error
+		if input.NodeOffset != 0 {
+			stale = errStalePage
+		}
+		if err := state.checkSession(ctx, stale); err != nil {
+			return nil, metadata{}, err
+		}
 		expires := time.Now().Add(snapshotTTL)
 		o, err := scope.observe(ctx, options.press || options.setText || options.scroll, input.NodeOffset)
 		if err != nil {
 			return nil, metadata{}, err
 		}
 		if err := ctx.Err(); err != nil {
+			return nil, metadata{}, err
+		}
+		if err := state.checkSession(ctx, errSessionChanged); err != nil {
 			return nil, metadata{}, err
 		}
 		if err := state.endPage(req.Session, input, &o, time.Now()); err != nil {
@@ -434,14 +444,16 @@ func run(ctx context.Context, args []string) error {
 	}
 	transport := &mcp.StdioTransport{MaxLineLength: 64 * 1024}
 	options := actionOptions{press: *allowPress, setText: *allowSetText, scroll: *allowScroll}
+	watch := &sessionWatch{helper: path}
+	defer watch.close()
 	if runtime.GOOS == "windows" {
 		return newWindowsServer(path, selection, windowsOptions{
 			actionOptions: options, withScreenshot: *withScreenshot, followOwnedModal: *followOwnedModal,
-		}).Run(ctx, transport)
+		}, watch.changed).Run(ctx, transport)
 	}
 	scope := &windowScope{helper: path, pid: selection.PID, title: selection.Title,
 		windowID: selection.WindowID, startedAt: selection.StartedAt}
-	return newServer(scope, options).Run(ctx, transport)
+	return newServer(scope, options, watch.changed).Run(ctx, transport)
 }
 
 func observerFor(ctx context.Context, helper string) (string, error) {

@@ -10,6 +10,8 @@ import (
 
 const pageTTL = 2 * time.Minute
 
+var errStalePage = errors.New("the tree_id is not current; start again with the first page")
+
 type observeInput struct {
 	TreeID     string `json:"tree_id,omitempty" jsonschema:"Tree ID returned by the first page. Omit for a fresh observation."`
 	NodeOffset int    `json:"node_offset,omitempty" jsonschema:"Zero-based start of a later page, usually next_offset. Omit for the first page."`
@@ -34,7 +36,7 @@ func (s *observations) beginPage(owner *mcp.ServerSession, input observeInput, n
 		return nil
 	}
 	if !s.page.current(owner, input.TreeID, now) {
-		return errors.New("the tree_id is not current; start again with the first page")
+		return errStalePage
 	}
 	return nil
 }

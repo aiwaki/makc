@@ -31,7 +31,8 @@ $refs = $shared | ForEach-Object { "/reference:$_" }
 $winrtRefs = $winrt | ForEach-Object { "/reference:$_" }
 $observer = Join-Path $out 'makc-observe-windows.exe'
 & $compiler /nologo /target:exe "/out:$observer" $refs "/reference:$runtime" $winrtRefs `
-    /reference:System.Web.Extensions.dll /reference:Accessibility.dll (Join-Path $sources 'Observe.cs') (Join-Path $sources 'WindowCapture.cs')
+    /reference:System.Web.Extensions.dll /reference:Accessibility.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+    (Join-Path $sources 'Observe.cs') (Join-Path $sources 'WindowCapture.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile makc-observe-windows.exe' }
 
 $fixture = Join-Path $out 'makc-observe-test.exe'

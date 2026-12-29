@@ -30,6 +30,10 @@ and the destination directory is empty **before** cleanup. The disposable
 window never writes a document, even on unexpected acceptance; a positive
 Cancel result is required independently of the empty directory.
 
+The kit does not lock or unlock Windows. A pass does not qualify recovery
+after a session change. If the session is interrupted, inspect the test
+window before starting another run; do not reuse old references.
+
 The report contains test metadata, not screenshots, window trees, paths
 or typed text. There is no upload. The kit is a separate test artifact,
 not an update to the release. The original ZIP in `support` includes the

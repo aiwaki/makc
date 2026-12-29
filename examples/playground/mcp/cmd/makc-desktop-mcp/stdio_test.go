@@ -41,6 +41,9 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 		clientPath = build(".", "makc-desktop-mcp")
 	}
 	helperPath := build("./testdata/observer", "fixture-observer")
+	t.Run("session monitor failure and restart", func(t *testing.T) {
+		testSessionWatchRecovery(t, helperPath)
+	})
 	t.Run("short caller deadline", func(t *testing.T) {
 		t.Setenv("MAKC_DESKTOP_TEST_SLOW_PROBE", "1")
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -60,7 +63,7 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	mismatch := exec.CommandContext(ctx, clientPath, "--helper", helperPath, "--pid", "123", "--title", "Protocol Fixture")
-	mismatch.Env = append(os.Environ(), "MAKC_DESKTOP_TEST_PROTOCOL=2")
+	mismatch.Env = append(os.Environ(), "MAKC_DESKTOP_TEST_PROTOCOL=3")
 	if output, err := mismatch.CombinedOutput(); err == nil || !bytes.Contains(output, []byte("incompatible makc-observe")) {
 		t.Fatalf("mismatched helper was not rejected at startup: %v (%s)", err, output)
 	}
@@ -159,6 +162,24 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 		}
 		expectStale(t, call("makc_set_text", setTextInput{ref, value}))
 	}
+	// No MCP requests between lock and unlock. The owner, focus and UI are unchanged.
+	idle := observe()
+	signalSessionChange(t, dir)
+	expectStale(t, call("makc_set_text", setTextInput{findRef(idle, "Plain field", actionSetText), "must not dispatch"}))
+	idle = observe()
+	signalSessionChange(t, dir)
+	reject(call("makc_observe", observeInput{TreeID: idle.TreeID, NodeOffset: *idle.NextOffset}), "tree_id is not current")
+	expectStale(t, call("makc_press", findRef(idle, "Button", actionPress)))
+	if err := os.WriteFile(filepath.Join(dir, "change-during-capture"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject(call("makc_observe", struct{}{}), "session changed during capture")
+	idle = observe()
+	if err := os.WriteFile(filepath.Join(dir, "session-lost"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reject(call("makc_press", findRef(idle, "Button", actionPress)), "session tracking unavailable")
+	expectStale(t, call("makc_press", findRef(idle, "Button", actionPress)))
 	old := findRef(observe(), "Plain field", actionSetText)
 	current := observe()
 	expectStale(t, call("makc_set_text", setTextInput{old, "must not dispatch"}))
@@ -291,6 +312,13 @@ func TestDesktopStdioWithoutDesktop(t *testing.T) {
 	want := []string{unicodeText, preserved, "", "fixture-only ambiguous response", "fixture-only sensitive diagnostic", "fixture-only late page"}
 	if !slices.Equal(writes, want) || scanner.Err() != nil {
 		t.Fatalf("native fixture received the wrong writes: %q (%v)", writes, scanner.Err())
+	}
+}
+
+func signalSessionChange(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "session-changed"), nil, 0600); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -240,6 +240,69 @@ internal static class Observe
         }
     }
 
+    // This control is never shown. Process both session notifications and
+    // probe replies on its message loop, including while the MCP client is idle.
+    private sealed class SessionWatch : System.Windows.Forms.Control
+    {
+        private const int WmWtsSessionChange = 0x02B1;
+        private const uint NotifyForThisSession = 0;
+        private bool changed;
+
+        [DllImport("wtsapi32.dll")]
+        private static extern bool WTSRegisterSessionNotification(IntPtr window, uint flags);
+        [DllImport("wtsapi32.dll")]
+        private static extern bool WTSUnRegisterSessionNotification(IntPtr window);
+
+        protected override void WndProc(ref System.Windows.Forms.Message message)
+        {
+            if (message.Msg == WmWtsSessionChange)
+                changed = true;
+            base.WndProc(ref message);
+        }
+
+        private void Serve()
+        {
+            try
+            {
+                Stream input = Console.OpenStandardInput();
+                Stream output = Console.OpenStandardOutput();
+                while (input.ReadByte() == '?')
+                {
+                    bool invalidate = (bool)Invoke(new Func<bool>(delegate {
+                        bool result = changed;
+                        changed = false;
+                        return result;
+                    }));
+                    output.WriteByte(invalidate ? (byte)'!' : (byte)'.');
+                    output.Flush();
+                }
+            }
+            catch (IOException) { /* The parent closed the pipe. */ }
+            finally
+            {
+                BeginInvoke(new Action(System.Windows.Forms.Application.ExitThread));
+            }
+        }
+
+        internal void Run()
+        {
+            Visible = false;
+            IntPtr window = Handle;
+            if (!WTSRegisterSessionNotification(window, NotifyForThisSession))
+                throw new ObservationError("Cannot monitor the current Windows session.");
+            try
+            {
+                var reader = new System.Threading.Thread(Serve) { IsBackground = true };
+                reader.Start();
+                System.Windows.Forms.Application.Run();
+            }
+            finally
+            {
+                WTSUnRegisterSessionNotification(window);
+            }
+        }
+    }
+
     [MTAThread]
     private static int Main(string[] args)
     {
@@ -248,7 +311,13 @@ internal static class Observe
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 1 && args[0] == "--protocol-version")
             {
-                Console.WriteLine("makc-observe-windows-protocol 8");
+                Console.WriteLine("makc-observe-windows-protocol 9");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--watch-session")
+            {
+                using (var watch = new SessionWatch())
+                    watch.Run();
                 return 0;
             }
             if (args.Length == 3 && args[0] == "--list-windows" && args[1] == "--pid")

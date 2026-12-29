@@ -101,6 +101,7 @@ type snapshot struct {
 // The gate serializes observations and actions, including the native call.
 type observations struct {
 	gate   chan struct{}
+	check  sessionCheck
 	latest *snapshot
 	page   *pageBinding
 }
@@ -155,16 +156,18 @@ func (s *observations) remember(owner *mcp.ServerSession, o *observation, expire
 	s.latest = &snapshot{
 		owner: owner, id: rand.Text(), expires: expires, elements: elements,
 		binding: nativeAction{WindowID: o.WindowID, StartedAt: o.StartedAt,
-			Fingerprint: o.Fingerprint, ExpiresAtMS: expires.UnixMilli()},
+			Fingerprint: o.Fingerprint},
 	}
 	o.SnapshotID, o.ExpiresAt = s.latest.id, &expires
 	o.ActionStatus = "ready"
 }
 
+var errStaleSnapshot = errors.New("the snapshot is not current; observe the selected window again")
+
 func (s *observations) take(owner *mcp.ServerSession, input actionRef, kind actionKind, now time.Time) (nativeAction, error) {
 	latest := s.latest
 	if latest == nil || latest.owner != owner || latest.id != input.SnapshotID || !now.Before(latest.expires) {
-		return nativeAction{}, errors.New("the snapshot is not current; observe the selected window again")
+		return nativeAction{}, errStaleSnapshot
 	}
 	element, ok := latest.elements[input.Ref]
 	if !ok || element.kind != kind {
@@ -174,6 +177,7 @@ func (s *observations) take(owner *mcp.ServerSession, input actionRef, kind acti
 	s.latest = nil
 	s.page = nil
 	request := latest.binding
+	request.ExpiresAtMS = latest.expires.UnixMilli()
 	request.ElementID = element.id
 	return request, nil
 }
@@ -252,6 +256,12 @@ func (s *observations) runAction(ctx context.Context, dispatch actionDispatch, o
 		mode = "--scroll"
 	default:
 		return nil, actionReceipt{}, errors.New("invalid native action type")
+	}
+	if err := s.checkSession(ctx, errStaleSnapshot); err != nil {
+		return nil, actionReceipt{}, err
+	}
+	if time.Now().UnixMilli() >= request.ExpiresAtMS {
+		return nil, actionReceipt{}, errStaleSnapshot
 	}
 	out, err := dispatch(ctx, mode, raw)
 	if err != nil {

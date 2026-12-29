@@ -15,6 +15,10 @@ import (
 )
 
 func main() {
+	if slices.Equal(os.Args[1:], []string{"--watch-session"}) {
+		watchSession()
+		return
+	}
 	if os.Getenv("MAKC_DESKTOP_TEST_OS") == "windows" {
 		if err := runWindows(); err != nil {
 			fmt.Fprintln(os.Stderr, "makc-observe-windows:", err)
@@ -28,6 +32,35 @@ func main() {
 	}
 }
 
+func watchSession() {
+	dir := os.Getenv("MAKC_DESKTOP_PROTOCOL_FIXTURE")
+	if !filepath.IsAbs(dir) {
+		return
+	}
+	var request [1]byte
+	for {
+		if _, err := os.Stdin.Read(request[:]); err != nil || request[0] != '?' {
+			return
+		}
+		reply := byte('.')
+		if os.Remove(filepath.Join(dir, "session-changed")) == nil {
+			reply = '!'
+		}
+		if os.Remove(filepath.Join(dir, "session-lost")) == nil {
+			return
+		}
+		if os.Remove(filepath.Join(dir, "session-stall")) == nil {
+			time.Sleep(10 * time.Second)
+		}
+		if os.Remove(filepath.Join(dir, "session-invalid")) == nil {
+			reply = 'x'
+		}
+		if _, err := os.Stdout.Write([]byte{reply}); err != nil {
+			return
+		}
+	}
+}
+
 func run() error {
 	args := os.Args[1:]
 	if slices.Equal(args, []string{"--protocol-version"}) {
@@ -36,7 +69,7 @@ func run() error {
 		}
 		version := os.Getenv("MAKC_DESKTOP_TEST_PROTOCOL")
 		if version == "" {
-			version = "3"
+			version = "4"
 		}
 		fmt.Fprintln(os.Stdout, "makc-observe-protocol", version)
 		return nil
@@ -75,6 +108,11 @@ func run() error {
 	}
 	switch args[0] {
 	case "--offer-actions":
+		if os.Remove(filepath.Join(dir, "change-during-capture")) == nil {
+			if err := os.WriteFile(filepath.Join(dir, "session-changed"), nil, 0600); err != nil {
+				return err
+			}
+		}
 		var thumbnail bytes.Buffer
 		if err := jpeg.Encode(&thumbnail, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil); err != nil {
 			return err

@@ -718,6 +718,48 @@ func collectTree<Node: Hashable>(
     return ObservationTree(nodes: nodes, truncated: truncated)
 }
 
+// Keep the latch and pipe replies on the main run loop. A lock followed by
+// an unlock between requests must not collapse into an unchanged "unlocked".
+@MainActor
+final class SessionChanges: NSObject {
+    private var changed = false
+
+    override init() {
+        super.init()
+        let distributed = DistributedNotificationCenter.default()
+        for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+            distributed.addObserver(self, selector: #selector(invalidate(_:)), name: Notification.Name(name),
+                                    object: nil, suspensionBehavior: .deliverImmediately)
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
+                     NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            workspace.addObserver(self, selector: #selector(invalidate(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc private func invalidate(_ notification: Notification) {
+        changed = true
+    }
+
+    func takeChange() -> Bool {
+        defer { changed = false }
+        return changed
+    }
+
+    func run() {
+        let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
+        input.setEventHandler { [self] in
+            var request: UInt8 = 0
+            guard Darwin.read(STDIN_FILENO, &request, 1) == 1, request == UInt8(ascii: "?") else { exit(0) }
+            var response = takeChange() ? UInt8(ascii: "!") : UInt8(ascii: ".")
+            guard Darwin.write(STDOUT_FILENO, &response, 1) == 1 else { exit(1) }
+        }
+        input.resume()
+        withExtendedLifetime(input) { RunLoop.main.run() }
+    }
+}
+
 #if !MAKC_OBSERVE_TEST
 @main
 struct Observe {
@@ -726,7 +768,11 @@ struct Observe {
         do {
             let args = Array(CommandLine.arguments.dropFirst())
             if args == ["--protocol-version"] {
-                try FileHandle.standardOutput.write(contentsOf: Data("makc-observe-protocol 3\n".utf8))
+                try FileHandle.standardOutput.write(contentsOf: Data("makc-observe-protocol 4\n".utf8))
+                return
+            }
+            if args == ["--watch-session"] {
+                SessionChanges().run()
                 return
             }
             guard #available(macOS 14.0, *) else { throw ObservationError("makc-observe requires macOS 14 or later.") }
