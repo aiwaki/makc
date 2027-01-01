@@ -43,6 +43,7 @@ func run() (runErr error) {
 	var listenCount int
 	var includeInjected bool
 	var normalizeOwnInjected bool
+	var scrubInjectedFlags bool
 	var inject bool
 	var click bool
 	var clickCount int
@@ -84,6 +85,7 @@ func run() (runErr error) {
 	flag.IntVar(&listenCount, "listen-count", 4, "number of events to print before stopping")
 	flag.BoolVar(&includeInjected, "include-injected", false, "include injected events in listener output")
 	flag.BoolVar(&normalizeOwnInjected, "normalize-own-injected", false, "clear injected markers in makc output for events tagged by this client")
+	flag.BoolVar(&scrubInjectedFlags, "scrub-injected-flags", false, "clear Win32 injected bits from low-level hook payloads before the next hook")
 	flag.BoolVar(&inject, "inject", false, "inject a small relative mouse move")
 	flag.BoolVar(&absolute, "absolute", false, "treat dx and dy as absolute coordinates instead of a relative delta")
 	flag.BoolVar(&click, "click", false, "click the left mouse button; requires -inject")
@@ -190,7 +192,7 @@ func run() (runErr error) {
 	})
 
 	if listen {
-		if err := runListenSmoke(ctx, client, listenBackend, listenCount, includeInjected, normalizeOwnInjected); err != nil {
+		if err := runListenSmoke(ctx, client, listenBackend, listenCount, includeInjected, normalizeOwnInjected, scrubInjectedFlags); err != nil {
 			return err
 		}
 		return nil
@@ -399,7 +401,7 @@ func printCapabilities(out io.Writer, caps makc.Capabilities, listenBackend makc
 	fmt.Fprintf(out, "cap_listen_backends=%s\n", strings.Join(listeners, ","))
 }
 
-func runListenSmoke(ctx context.Context, client *makc.Client, backend makc.ListenBackend, count int, includeInjected bool, normalizeOwnInjected bool) error {
+func runListenSmoke(ctx context.Context, client *makc.Client, backend makc.ListenBackend, count int, includeInjected bool, normalizeOwnInjected bool, scrubInjectedFlags bool) error {
 	if count <= 0 {
 		count = 1
 	}
@@ -413,6 +415,7 @@ func runListenSmoke(ctx context.Context, client *makc.Client, backend makc.Liste
 		Buffer:               32,
 		IncludeInjected:      includeInjected,
 		NormalizeOwnInjected: normalizeOwnInjected,
+		ScrubInjectedFlags:   scrubInjectedFlags,
 	})
 	if err != nil {
 		return err
